@@ -318,7 +318,7 @@ export default function Documents() {
                 <div className="doc-actions">
                   <button
                     className="btn btn-secondary btn-sm"
-                    onClick={() => nav('/chat')}
+                    onClick={() => nav('/chat', { state: { documentId: document.id } })}
                   >
                     Ask AI
                   </button>

@@ -1,0 +1,13 @@
+.rag-message-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.rag-mode-label { font-size: .75rem; font-weight: 600; color: var(--blue); margin-bottom: 6px; }
+.rag-mode-fallback { color: var(--muted); }
+.rag-sources { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 8px; }
+.rag-sources summary { display: flex; align-items: center; gap: 6px; cursor: pointer; color: var(--blue); font-weight: 600; font-size: .8rem; }
+.rag-sources summary::after { content: '▾'; margin-left: auto; }
+.rag-sources[open] summary::after { content: '▴'; }
+.rag-sources ul { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 8px; }
+.rag-sources li { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; overflow-wrap: anywhere; }
+.rag-sources li strong { display: block; font-size: .78rem; }
+.rag-sources blockquote { margin: 4px 0 0; color: var(--muted); font-size: .78rem; line-height: 1.5; }
+html[data-theme='dark'] .rag-mode-label, html[data-theme='dark'] .rag-sources summary { color: #b4bfff; }
+html[data-theme='dark'] .rag-mode-fallback, html[data-theme='dark'] .rag-sources blockquote { color: #a7adc4; }

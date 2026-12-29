@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
   Bot,
@@ -9,18 +9,17 @@ import {
   ChevronDown,
   MessageCircle,
   RefreshCw,
+  FileText,
 } from 'lucide-react';
 
 import { Notice } from '../components/ui';
 import { useDocuments } from './Documents';
 import { useAuth } from './AuthContext';
 import { supabase } from '../lib/supabase';
-import { askGemini } from '../lib/ai';
-
-type Message = {
-  role: 'user' | 'assistant';
-  content: string;
-};
+import { askStudyChat, ragPreviewEnabled } from '../lib/ai';
+import { restoreMessages } from '../lib/ragChat';
+import type { ChatMessage as Message } from '../lib/ragChat';
+import './rag-chat.css';
 
 type Conversation = {
   id: string;
@@ -44,7 +43,7 @@ function getTitle(question: string) {
 
 export default function Chat() {
   const location = useLocation();
-  const { docs } = useDocuments();
+  const { docs, loading: loadingDocuments } = useDocuments();
   const { user } = useAuth();
 
   const [text, setText] = useState('');
@@ -56,6 +55,7 @@ export default function Chat() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(true);
+  const handledLocation = useRef<string | null>(null);
 
   const loadConversations = useCallback(async () => {
     if (!supabase || !user) {
@@ -87,13 +87,21 @@ export default function Chat() {
   }, [loadConversations]);
 
   useEffect(() => {
-    const conversationId = (location.state as { conversationId?: string } | null)?.conversationId;
-    if (!conversationId || loadingHistory || loading) return;
-    const conversation = conversations.find(item => item.id === conversationId);
-    if (conversation && activeConversationId !== conversation.id) {
-      openConversation(conversation);
+    if (loadingHistory || loading || handledLocation.current === location.key) return;
+    const state = location.state as { conversationId?: string; documentId?: string } | null;
+    handledLocation.current = location.key;
+    if (state?.conversationId) {
+      const conversation = conversations.find(item => item.id === state.conversationId);
+      if (conversation) openConversation(conversation);
+    } else if (state?.documentId) {
+      newConversation();
+      setSelected(state.documentId);
     }
-  }, [location.state, loadingHistory, loading, conversations, activeConversationId]);
+  }, [location.key, location.state, loadingHistory, loading, conversations]);
+
+  useEffect(() => {
+    if (!loadingDocuments && selected && !docs.some(doc => doc.id === selected)) setSelected('');
+  }, [docs, loadingDocuments, selected]);
 
   async function saveConversation(nextMessages: Message[], conversationId: string | null, title: string) {
     if (!supabase || !user) {
@@ -150,7 +158,12 @@ export default function Chat() {
 
     if (!question || loading) return;
 
-    const userMessage: Message = { role: 'user', content: question };
+    if (ragPreviewEnabled && question.length > 2000) {
+      setError('Please enter a question of up to 2,000 characters.');
+      return;
+    }
+    const documentId = selected || null;
+    const userMessage: Message = { role: 'user', content: question, documentId };
     const nextUserMessages = [...messages, userMessage];
 
     setText('');
@@ -164,10 +177,11 @@ export default function Chat() {
       : getTitle(question);
 
     try {
-      const answer = await askGemini(question, selected || undefined);
+      const reply = await askStudyChat(question, documentId, messages);
       const nextMessages: Message[] = [
         ...nextUserMessages,
-        { role: 'assistant', content: answer },
+        { role: 'assistant', content: reply.answer, documentId, mode: reply.mode,
+          status: reply.status, citations: reply.citations, fallback: reply.fallback },
       ];
 
       setMessages(nextMessages);
@@ -183,6 +197,8 @@ export default function Chat() {
         );
       }
     } catch (err) {
+      setMessages(messages);
+      setText(question);
       setError(
         err instanceof Error
           ? err.message
@@ -205,7 +221,9 @@ export default function Chat() {
   function openConversation(conversation: Conversation) {
     if (loading) return;
     setActiveConversationId(conversation.id);
-    setMessages(Array.isArray(conversation.messages) ? conversation.messages : []);
+    const restored = restoreMessages(conversation.messages);
+    setMessages(restored);
+    setSelected(restored[restored.length - 1]?.documentId || '');
     setError('');
     setSaveNotice('');
     setText('');
@@ -273,7 +291,7 @@ export default function Chat() {
             <b>AI Study Chat</b>
             <span>
               <i />
-              {loading ? 'Gemini is thinking...' : 'Ready for your questions'}
+              {loading ? 'Gemini is thinking...' : ragPreviewEnabled && selected ? 'PDF retrieval preview' : 'Ready for your questions'}
             </span>
           </div>
 
@@ -333,7 +351,30 @@ export default function Chat() {
                   <div className="message-avatar">
                     {message.role === 'user' ? 'YS' : <Bot size={17} />}
                   </div>
-                  <div className="message-bubble">{message.content}</div>
+                  <div className="message-bubble">
+                    {message.role === 'assistant' && ragPreviewEnabled && message.mode === 'rag' && (
+                      <div className="rag-mode-label">
+                        {message.status === 'answered' ? 'PDF sources' : 'Insufficient PDF evidence'}
+                      </div>
+                    )}
+                    {message.role === 'assistant' && ragPreviewEnabled && message.fallback === 'not_indexed' && (
+                      <div className="rag-mode-label rag-mode-fallback">Full PDF mode · Index not ready</div>
+                    )}
+                    <div className="rag-message-text">{message.content}</div>
+                    {message.role === 'assistant' && !!message.citations?.length && (
+                      <details className="rag-sources">
+                        <summary><FileText size={15} /> {message.citations.length} PDF source{message.citations.length === 1 ? '' : 's'}</summary>
+                        <ul>
+                          {message.citations.map((source, sourceIndex) => (
+                            <li key={`${source.chunkIndex}-${sourceIndex}`}>
+                              <strong>Page {source.page} · {source.fileName}</strong>
+                              <blockquote>{source.excerpt}</blockquote>
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
+                  </div>
                 </div>
               ))}
 
@@ -355,7 +396,7 @@ export default function Chat() {
 
           {selected && (
             <p className="composer-foot">
-              Questions will be answered using your selected PDF as the primary source.
+              {ragPreviewEnabled ? 'Indexed PDFs use relevant excerpts and page citations. Unindexed PDFs use the existing full-PDF mode.' : 'Questions will be answered using your selected PDF as the primary source.'}
             </p>
           )}
 
@@ -379,6 +420,7 @@ export default function Chat() {
               }}
               placeholder="Ask anything about your study material..."
               rows={1}
+              maxLength={ragPreviewEnabled ? 2000 : undefined}
               disabled={loading}
             />
 
