@@ -147,3 +147,22 @@ with vector-only search, versus pages 1, 2, 3, 4, 7 with hybrid search. All
 pages containing the comparison (2–4) are included; this is not a new live
 Gemini embedding or answer test. 21 automated chat tests passed. Re-test in
 the existing local preview before deployment; no production changes.
+
+## Phase 2.2 page-location follow-up
+
+Browser retesting confirmed that the comparison and example answers now
+include verified citations (pages 2–4), and the unrelated question abstains.
+A separate false rejection appeared when the student asked which pages
+contained the immediately preceding answer. Explicit referential page
+questions now use a deterministic lookup rather than another Gemini call:
+the frontend sends only the last answered same-document chunk indices and
+excerpts, never a claimed page or file name. The signed-in user's JWT and
+document ownership checks scope the lookup to the same PDF and model.
+Every saved excerpt must still occur in the current referenced chunk;
+page numbers and file names come from server records. Missing/stale
+evidence abstains, invalid ownership or unexpected rows fail closed.
+A page question naming a new topic continues to use ordinary RAG.
+This path uses zero embedding or generation calls, returns at most 12
+verified citations and requires no SQL changes. The 27 Node tests and
+React build pass; an offline check with the user's existing PDF export
+returns page 4, but browser confirmation on the Mac remains pending.

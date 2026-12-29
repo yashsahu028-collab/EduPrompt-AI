@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { normalizeVector, sanitizeMemory, retrievalQuestion, validateSources,
-  generationRequest, groundedAnswer, createHandler, ABSTENTION, lexicalTerms, combineSources, keywordPatterns } from '../../supabase/functions/rag-chat/core.mjs';
+  generationRequest, groundedAnswer, createHandler, ABSTENTION, lexicalTerms, combineSources, keywordPatterns, previousPageIntent, previousPageAnswer, sanitizeEvidence } from '../../supabase/functions/rag-chat/core.mjs';
 import { stagingEnabled, geminiProvider, createDependencies } from '../../supabase/functions/rag-chat/http.mjs';
-import { isRagPreviewEnabled, parseRagReply, restoreMessages, scopedMemory, legacyMemoryPrompt } from '../../src/lib/ragChat.ts';
+import { isRagPreviewEnabled, parseRagReply, restoreMessages, scopedMemory, legacyMemoryPrompt, previousEvidence } from '../../src/lib/ragChat.ts';
 
 const docId = '11111111-1111-4111-8111-111111111111';
 const otherId = '22222222-2222-4222-8222-222222222222';
@@ -239,4 +239,63 @@ test('generation receives normalized whitespace without altering exact quote con
   const body=generationRequest('What is stack?',[],src);
   assert.equal(JSON.parse(body.contents[0].parts[0].text).sources[0].passage,passage);
   assert.equal(groundedAnswer(good,src,doc).status,'answered');
+});
+
+test('page-location follow-ups including numbered questions use citation metadata only',()=>{
+  for(const question of ['3. Which pages contain this information?', 'Which page contains this information?','What page is it on?', 'Which page?', 'What are the page numbers?', 'Where is this in the PDF?']) {
+    assert.equal(previousPageIntent(question),true,question);
+  }
+  for(const question of ['Which page contains arrays?', 'Summarize page 4', 'Explain linear and nonlinear data structures','Who discovered gravity?']) {
+    assert.equal(previousPageIntent(question),false,question);
+  }
+});
+test('frontend sends only last answered same-document excerpt and chunk references',()=>{
+  const reply=groundedAnswer(good,src,doc);
+  const message={role:'assistant',content:reply.answer,documentId:docId,mode:'rag',status:'answered',citations:reply.citations};
+  assert.deepEqual(previousEvidence([message],docId),[{chunkIndex:0,excerpt:passage}]);
+  assert.deepEqual(previousEvidence([message],otherId),[]);
+  for(const last of [{...message,mode:'legacy'},{...message,status:'insufficient_context'}, {role:'user',content:'new',documentId:docId}]) {
+    assert.deepEqual(previousEvidence([message,last],docId),[]);
+  }
+  assert.deepEqual(previousEvidence(restoreMessages([message]),docId),[{chunkIndex:0,excerpt:passage}]);
+});
+test('citation revalidation uses current database page only, ignores forged page number',()=>{
+  const refs=sanitizeEvidence([{chunkIndex:0,excerpt:passage,page:99,fileName:'Fake.pdf'},{chunkIndex:0,excerpt:passage}]);
+  assert.deepEqual(refs,[{chunkIndex:0,excerpt:passage}]);
+  const answer=previousPageAnswer(refs,[{...rows[0],user_id:'u'}],doc,'u');
+  assert.equal(answer.status,'answered'); assert.match(answer.answer,/page 3/); assert.equal(answer.citations[0].page,3);
+  assert.doesNotMatch(answer.answer,/99/);
+  assert.deepEqual(sanitizeEvidence([{chunkIndex:300,excerpt:passage}]),[]);
+  assert.deepEqual(sanitizeEvidence(Array(13).fill(refs[0])),[]);
+});
+test('missing/stale previous evidence abstains and cross-owner or extra rows fail closed',()=>{
+  const refs=[{chunkIndex:0,excerpt:passage}];
+  assert.equal(previousPageAnswer(refs,[],doc,'u').status,'insufficient_context');
+  assert.equal(previousPageAnswer(refs,[{...rows[0],user_id:'u',content:'A different passage was indexed.'}],doc,'u').status,'insufficient_context');
+  assert.throws(()=>previousPageAnswer(refs,[{...rows[0],user_id:'other'}],doc,'u'));
+  assert.throws(()=>previousPageAnswer(refs,[{...rows[0],user_id:'u',document_id:otherId}],doc,'u'));
+  assert.throws(()=>previousPageAnswer(refs,[{...rows[0],user_id:'u',chunk_index:10}],doc,'u'));
+});
+test('page question uses DB citation lookup without Gemini, with no fallback on missing evidence',async()=>{
+  const {post,calls}=setup({getCitationChunks:async(token,id,userId,indices)=>{
+    assert.equal(token,'Bearer test');assert.equal(id,docId);assert.equal(userId,'test-user');assert.deepEqual(indices,[0]);
+    return [{...rows[0],user_id:userId}];
+  }});
+  const reply=await (await post({question:'3. Which pages contain this information?',documentId:docId,previousEvidence:[{chunkIndex:0,excerpt:passage}]})).json();
+  assert.equal(reply.status,'answered');assert.equal(reply.metrics.generationAttempts,0);
+  assert.match(reply.answer,/page 3/);assert.deepEqual(calls.map(x=>x[0]),['auth','doc']);
+  const empty=await (await post({question:'Which page?',documentId:docId})).json();
+  assert.equal(empty.status,'insufficient_context'); assert.equal(empty.metrics.generationAttempts,0);
+});
+test('citation lookup HTTP adapter sends user JWT, owner and doc filters and bounded indices',async()=>{
+  const requests=[];
+  const deps=createDependencies(stage,async(url,init)=>{requests.push({url,init});return Response.json([{...rows[0],user_id:'u'}]);});
+  await deps.getCitationChunks('Bearer student',docId,'u',[0,2]);
+  const req=requests[0],params=new URL(req.url).searchParams;
+  assert.equal(req.init.headers.Authorization,'Bearer student');
+  assert.equal(params.get('user_id'),'eq.u');assert.equal(params.get('document_id'),'eq.'+docId);
+  assert.equal(params.get('chunk_index'),'in.(0,2)');assert.equal(params.get('embedding_model'),'eq.gemini-embedding-2');
+  assert.equal(params.get('limit'),'12');
+  await assert.rejects(deps.getCitationChunks('Bearer student',docId,'u',[300]));
+  assert.equal(requests.length,1);
 });

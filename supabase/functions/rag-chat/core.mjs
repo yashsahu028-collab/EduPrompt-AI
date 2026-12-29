@@ -45,12 +45,63 @@ export function parseRequest(value) {
     throw new RequestError(400, 'Select a PDF and enter a question of up to 2,000 characters.');
   }
   return { question: value.question.trim(), documentId: value.documentId.toLowerCase(),
-    history: sanitizeMemory(value.history) };
+    history: sanitizeMemory(value.history), previousEvidence: sanitizeEvidence(value.previousEvidence) };
+}
+
+const MAX_PREVIOUS_EVIDENCE = 12;
+export function sanitizeEvidence(value) {
+  if (!Array.isArray(value) || value.length>MAX_PREVIOUS_EVIDENCE) return [];
+  const result=[];
+  for(const v of value) {
+    if (!v || !Number.isInteger(v.chunkIndex) || v.chunkIndex<0 || v.chunkIndex>299 ||
+        typeof v.excerpt!=='string') return [];
+    const excerpt=normalizeSpace(v.excerpt);
+    if(excerpt.length<12 || excerpt.length>280) return [];
+    if(!result.some(x=>x.chunkIndex===v.chunkIndex && x.excerpt===excerpt))
+      result.push({chunkIndex:v.chunkIndex,excerpt});
+  }
+  return result;
+}
+
+// Only an explicit request for pages of the previous answer uses this path;
+// a new topic such as "Which page contains arrays?" uses ordinary retrieval.
+export function previousPageIntent(question) {
+  const q=question.trim().toLowerCase().replace(/^\d+[.)]\s*/, '').replace(/[?.!]+$/,'').trim();
+  return /^(?:which|what) (?:pdf )?pages?(?: numbers?)?$/.test(q) ||
+    /^(?:which|what) (?:pdf )?pages?(?: numbers?)? (?:contains?|includes?|covers?|mentions?|has|have|shows?) (?:this|that|it|these|those|the (?:above|previous))?(?: ?(?:information|answer|examples?|details?|topic|concept|content))?(?: in the pdf)?$/.test(q) ||
+    /^(?:which|what) (?:pdf )?pages? (?:is|are) (?:it|this|that|these|those|the (?:information|answer|examples?)) (?:on|in)$/.test(q) ||
+    /^(?:what are the (?:pdf )?page numbers|(?:show|tell|give)(?: me)? the (?:pdf )?page numbers|where (?:is|are) (?:this|that|it|these|those) in the pdf)$/.test(q);
+}
+
+export function previousPageAnswer(refs, rows, doc, userId) {
+  const insufficient=()=>({mode:'rag',status:'insufficient_context',
+    answer:'I do not have verified PDF citations for the previous answer. Ask a specific question about your selected PDF first.',citations:[]});
+  if(!refs.length) return insufficient();
+  if(!Array.isArray(rows)||rows.length>MAX_PREVIOUS_EVIDENCE) throw new RequestError(502,'Invalid citation lookup.');
+  const requested=new Set(refs.map(r=>r.chunkIndex)), byIndex=new Map();
+  for(const row of rows) {
+    validateRow(row,doc.id);
+    if(row.user_id!==userId || !requested.has(row.chunk_index) || byIndex.has(row.chunk_index))
+      throw new RequestError(502,'Invalid citation lookup scope.');
+    byIndex.set(row.chunk_index,row);
+  }
+  const citations=[];
+  for(const ref of refs) {
+    const row=byIndex.get(ref.chunkIndex);
+    if(!row || !normalizeSpace(row.content).includes(ref.excerpt)) return insufficient();
+    citations.push({documentId:doc.id,fileName:doc.fileName,page:row.page_number,
+      chunkIndex:row.chunk_index,excerpt:ref.excerpt});
+  }
+  const pages=[...new Set(citations.map(c=>c.page))].sort((a,b)=>a-b);
+  const label=pages.length===1?`page ${pages[0]}`:`pages ${pages.join(', ')}`;
+  const marker=pages.map(p=>`p. ${p}`).join(', ');
+  return {mode:'rag',status:'answered',
+    answer:`The previous answer's cited passages are on ${label} of the selected PDF. [${marker}]`,citations};
 }
 
 // Resolve references only when the current question actually needs previous turns.
 export function isFollowup(question) {
-  return /\b(?:it|its|them|their|that|this|these|those|previous|above|same|earlier)\b/i.test(question) ||
+  return /\b(?:it|its|them|their|that|this|these|those|previous|above|same|earlier|both)\b/i.test(question) ||
     /^(?:give|show|provide)(?: me)? (?:an? |some |more )?(?:examples?|details?)(?:[.!? ]*)$/i.test(question.trim()) ||
     /^(?:why|how|explain more|what else)[.!? ]*$/i.test(question.trim());
 }
@@ -262,6 +313,15 @@ export function createHandler(deps) {
       // Fallback is allowed only after the server validates ownership and finds no compatible index.
       if (!doc.indexed) return json({ mode: 'fallback_required', reason: 'not_indexed' });
       const retrievalStart = performance.now();
+      if (previousPageIntent(input.question)) {
+        const refs=input.previousEvidence;
+        const chunks=refs.length && deps.getCitationChunks
+          ? await deps.getCitationChunks(token,doc.id,session.id,[...new Set(refs.map(r=>r.chunkIndex))])
+          : [];
+        const result=previousPageAnswer(refs,chunks,doc,session.id);
+        return json({...result,metrics:{retrievalMs:Math.round(performance.now()-retrievalStart),
+          totalMs:Math.round(performance.now()-started),retrievedChunks:chunks.length,keywordCandidates:0,generationAttempts:0}});
+      }
       const terms = lexicalTerms(input.question,input.history);
       // Keyword lookup is scoped by document and signed-in user. Run alongside
       // the vector request, then retrieve no more than five passages for Gemini.

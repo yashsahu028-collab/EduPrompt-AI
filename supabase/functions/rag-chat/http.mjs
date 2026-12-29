@@ -88,6 +88,21 @@ export function createDependencies(config, fetcher=fetch) {
     async retrieve(token, id, embedding, limit) {
       return rpc('rag_chat_retrieve_v2', token, { p_document_id: id, p_query: JSON.stringify(embedding), p_limit: limit });
     },
+    async getCitationChunks(token,id,userId,indices) {
+      if (!Array.isArray(indices) || !indices.length || indices.length>12 ||
+          indices.some(i=>!Number.isInteger(i)||i<0||i>299))
+        throw new RequestError(400,'Invalid citation references.');
+      const params=new URLSearchParams({
+        select:'document_id,user_id,page_number,chunk_index,content',
+        document_id:'eq.'+id,
+        user_id:'eq.'+userId,
+        embedding_model:'eq.'+EMBEDDING_MODEL,
+        chunk_index:'in.('+indices.join(',')+')',
+        limit:'12'
+      });
+      return fetchJson(supabaseUrl+'/rest/v1/document_chunks?'+params.toString(),
+        {headers:authHeaders(token)},fetcher,10_000);
+    },
     async keywordSearch(token,id,userId,terms) {
       const patterns=keywordPatterns(terms);
       if (!patterns.length) return [];

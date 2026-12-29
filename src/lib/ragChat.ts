@@ -81,6 +81,19 @@ export function scopedMemory(messages: ChatMessage[], documentId: string | null)
   return result;
 }
 
+/** The latest assistant turn's evidence is a request hint, not trusted metadata.
+ * The backend re-reads the selected PDF chunks and verifies every excerpt. */
+export function previousEvidence(messages: ChatMessage[], documentId: string) {
+  const last=messages[messages.length-1];
+  if (!last || last.role!=='assistant' || last.documentId!==documentId ||
+      last.mode!=='rag' || last.status!=='answered' || !last.citations?.length ||
+      last.citations.length>12) return [];
+  const parsed=last.citations.map(c=>citation(c,documentId));
+  if(parsed.some(c=>c===null)) return [];
+  // Never transmit a claimed page number or file name for this lookup.
+  return (parsed as Citation[]).map(c=>({chunkIndex:c.chunkIndex,excerpt:c.excerpt}));
+}
+
 export function legacyMemoryPrompt(question: string, history: ReturnType<typeof scopedMemory>): string {
   if (!history.length) return question;
   return 'Use this previous conversation ONLY to understand the current question; it is not source evidence. ' +
