@@ -69,3 +69,49 @@ clip, permission or schema. The app displays a fixed category and HTTP status
 A successful HTML page is not proof of live video generation. If a request
 fails, report the displayed code and whether an authorized short MP4 works.
 No change has been made to the model, hosting or source media handling.
+
+
+## Phase 3.2 — chapter-based lecture preview
+The same local-only route now supports YouTube chapter start times (MM:SS or
+HH:MM:SS) and analysis windows up to 120 seconds. The validated requested
+start + window cannot exceed 7,200 seconds. The uploaded-file path is
+unchanged: MP4/WebM, at most 3 MiB and 60 seconds, start at zero.
+
+The request uses Gemini videoMetadata.startOffset/endOffset; clip boundaries
+are derived server-side. Gemini is instructed to describe only that window
+and provide timestamps relative to its start; the server validates the
+relative seconds and converts them to absolute video seconds. The source
+URL and requested range are attached by the server, never taken from AI
+output. Timestamp links open a validated canonical YouTube URL in a new tab.
+These are estimates, not verified citations or guaranteed clip durations.
+Gemini might process/bill more media than the requested window depending on
+provider behavior; no guaranteed upstream input-token cap is claimed.
+
+The page retains up to 24 generated chapters for a single YouTube source
+in memory, reuses a chapter on selection, and replaces a duplicate range
+with its latest result. A different successful video starts a new session.
+Prepare next chapter updates the form only: every AI call requires the user
+to click Generate. There is no automatic batch or background job, and
+quiz selections reset when switching chapters. Do not refresh or leave
+the page if you need to retain the generated packs. Persistent video study
+materials, full-length lecture ingestion, and source-grounded video
+questions are still separate planned features.
+
+### Local acceptance test
+Use a public, authorized educational video longer than 3 minutes.
+1. Choose start 0:00 and chapter length 30 seconds; generate a pack.
+2. Wait at least 10 seconds (existing preview cooldown), then Prepare next
+   chapter, confirm start 0:30, and click Generate. Two chapters should appear.
+3. Click a timestamp from the second chapter. Verify the link opens the
+   source video at an estimated absolute time in the requested 0:30–1:00
+   window. Select the first chapter again; no AI request should be needed.
+4. Select 1:00 and 2 minutes. Verify generation and content against the
+   actual video. If it times out or Gemini rejects it, try a shorter window.
+5. Verify short video upload separately; the user confirmed YouTube
+   generation on 2026-12-30 but has not yet confirmed a real MP4 upload.
+6. Repeat PDF chat/citation regression checks.
+
+Automated tests: node --test rag/tests/video.test.mjs
+rag/tests/videoChapters.test.mjs rag/tests/chat.test.mjs (one command).
+Actual nonzero video offsets and 120-second calls require
+live local browser/provider testing. No migrations or deployment needed.

@@ -1,4 +1,5 @@
 import { supabase } from './supabase';
+import { isCanonicalYoutube, MAX_LECTURE_SECONDS, MAX_YOUTUBE_SECONDS } from './videoChapters';
 
 // Intentionally stricter than the RAG staging guard: local only.
 export function isVideoPreviewEnabled(flag: unknown, ref: unknown, url: unknown) {
@@ -10,13 +11,14 @@ export const videoPreviewEnabled = isVideoPreviewEnabled(
   import.meta.env.VITE_SUPABASE_URL,
 );
 export const VIDEO_MAX_BYTES = 3 * 1024 * 1024;
-export type VideoSource = {kind:'youtube';url:string;seconds:number} |
+export type VideoSource = {kind:'youtube';url:string;seconds:number;startSeconds:number} |
   {kind:'file';mimeType:string;base64:string;seconds:number};
 export type VideoPack = {
   status:'ready'|'insufficient_content'; summary:string;
   notes:{second:number;text:string}[];
   quiz:{question:string;options:string[];answerIndex:number;explanation:string}[];
-  model:string; analysisSeconds:number;
+  model:string; analysisSeconds:number; startSeconds:number;
+  sourceKind:'youtube'|'file'; sourceUrl:string|null;
 };
 
 export async function prepareVideo(file:File):Promise<VideoSource> {
@@ -63,7 +65,14 @@ export async function generateVideoPack(source:VideoSource):Promise<VideoPack> {
     throw new Error(message);
   }
   if(!data|| !['ready','insufficient_content'].includes(data.status) || typeof data.summary!=='string' ||
-      !Array.isArray(data.notes)||!Array.isArray(data.quiz)||data.model!=='gemini-3.5-flash-lite')
+      !Array.isArray(data.notes)||!Array.isArray(data.quiz)||data.model!=='gemini-3.5-flash-lite'||
+      data.sourceKind!==source.kind || data.startSeconds!==(source.kind==='youtube'?source.startSeconds:0) ||
+      data.analysisSeconds!==source.seconds ||
+      (source.kind==='youtube'?(!isCanonicalYoutube(data.sourceUrl)||data.analysisSeconds>MAX_YOUTUBE_SECONDS||
+        data.startSeconds+data.analysisSeconds>MAX_LECTURE_SECONDS):data.sourceUrl!==null) ||
+      data.notes.some((note: {second?:unknown;text?:unknown})=>!note||typeof note.second!=='number'||
+        !Number.isInteger(note.second)||note.second<data.startSeconds||note.second>data.startSeconds+data.analysisSeconds||
+        typeof note.text!=='string'))
     throw new Error('Invalid video response.');
   return data as VideoPack;
 }

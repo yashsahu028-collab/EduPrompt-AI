@@ -78,7 +78,7 @@ test('provider quota/error and malformed responses are sanitized, no raw upstrea
 test('selectable YouTube clip duration stays bounded and defaults to the earlier 60s contract',()=>{
   assert.equal(validateRequest(input).seconds,60);
   assert.equal(generationRequest(validateRequest({...input,seconds:15})).contents[0].parts[0].videoMetadata.endOffset,'15s');
-  for(const seconds of [0,61,-1,1.5,'15',null]) assert.throws(()=>validateRequest({...input,seconds}));
+  for(const seconds of [0,121,-1,1.5,'15',null]) assert.throws(()=>validateRequest({...input,seconds}));
 });
 test('Gemini errors distinguish quota, invalid key, billing, clip range, schema, file format, unavailable video, model and unknown error',()=>{
   const cases=[
@@ -100,4 +100,33 @@ test('provider error response returns only fixed diagnostic, never URL/key/raw b
   const res=await handler(request({...input,seconds:15}));const response=await res.json();
   assert.equal(res.status,502);assert.match(response.error,/HTTP 400 \[CLIP_RANGE\]/);
   assert.doesNotMatch(response.error,/SECRET|test-secret|abcdefghijk/);
+});
+
+test('YouTube chapters use a bounded nonzero interval and timestamps become absolute',()=>{
+  const source=validateRequest({...input,startSeconds:600,seconds:120});
+  const body=generationRequest(source);
+  assert.deepEqual(body.contents[0].parts[0].videoMetadata,{startOffset:'600s',endOffset:'720s'});
+  assert.match(body.contents[0].parts[1].text,/RELATIVE/);
+  assert.deepEqual(validateResult(raw,120,600).notes.map(n=>n.second),[602,605]);
+  assert.throws(()=>validateResult({...raw,notes:[{second:610,text:'absolute'},raw.notes[0]]},120,600));
+  for(const startSeconds of [-1,1.5,7200,7190,'60',null]) assert.throws(()=>validateRequest({...input,startSeconds,seconds:120}));
+  assert.equal(validateRequest({...input,startSeconds:7080,seconds:120}).startSeconds,7080);
+});
+test('file uploads cannot use a nonzero analysis offset or a longer duration',()=>{
+  const file={kind:'file',mimeType:'video/mp4',base64:mp4,seconds:12};
+  assert.equal(validateRequest(file).startSeconds,0);
+  assert.throws(()=>validateRequest({...file,startSeconds:1}));
+  assert.throws(()=>validateRequest({...file,seconds:120}));
+});
+test('chapter response source and requested range come from validated input, not model output',async()=>{
+  const handler=createHandler(config,async target=>target.endsWith('/user')?json({id:'student'}):
+    upstream({...raw,sourceUrl:'https://evil.com',startSeconds:0,analysisSeconds:999}));
+  const res=await handler(request({...input,startSeconds:90,seconds:30}));
+  const response=await res.json();
+  assert.equal(res.status,200);
+  assert.equal(response.sourceUrl,url);
+  assert.equal(response.sourceKind,'youtube');
+  assert.equal(response.startSeconds,90);
+  assert.equal(response.analysisSeconds,30);
+  assert.deepEqual(response.notes.map(x=>x.second),[92,95]);
 });
