@@ -129,3 +129,48 @@ Gemini quota. If both attempts fail, try a 30-second chapter using the
 new form shortcut; it does not initiate an additional request itself.
 Prior successfully generated chapters are retained after a failed call.
 No production endpoint, schema, or database changes.
+
+
+## Phase 3.3 — Ask this chapter
+Live verification on 2026-12-30 shows four successful 30-second chapter
+packs (0:00–0:30, 0:30–1:00, 1:00–1:30 and 1:30–2:00); a single
+120-second request and a real MP4 upload remain unverified.
+
+After generating a YouTube study pack, select its chapter and scroll to
+Ask this chapter. The same authenticated local-only Edge Function
+accepts action=ask. It sends the original public video URL with the
+validated chapter window, a question of at most 500 characters, and up
+to three prior answered exchanges as untrusted context only. It does not
+answer from the generated summary alone, and does not use chat history
+as source evidence. The structured response contains up to four claims
+with a paraphrased observation and an estimated relative timestamp.
+The server converts relative timestamps to absolute seconds, verifies
+bounds, and supplies the canonical source URL itself. An unsupported
+answer should abstain. Output shape and timestamps are validated;
+factual observations remain Gemini estimates, not verified citations.
+
+Chats are kept per source and exact chapter interval in browser memory,
+up to 12 turns per chapter; switching sources/pruning a chapter removes
+its corresponding chat. Clear chat removes the selected chapter's
+temporary conversation. Refreshing or leaving clears the study session.
+One request per question with the existing 10-second cooldown, and the
+existing one bounded retry on explicit 503. No automatic requests on
+chapter selection. Repeated questions may consume additional Gemini quota.
+The feature is for YouTube chapters only; file-based video chat, indexed
+video retrieval, permanent notes/chat storage, and full-lecture background
+processing are pending. Production and database remain unchanged.
+
+### Live acceptance test
+1. Generate a 30-second public educational video chapter.
+2. Wait 10 seconds. Ask a question about the actual chapter and inspect
+   the answer and timestamp against the video itself.
+3. Wait 10 seconds. Ask a contextual follow-up ("Explain it simply").
+4. Ask an unrelated question after the cooldown and check that it abstains.
+5. Generate another chapter, then return to the first; the chat should be
+   unchanged for the first and empty for the new chapter.
+6. Test one real short MP4 separately. Do not deploy to production yet.
+
+Automated regression command:
+```sh
+node --test rag/tests/video.test.mjs rag/tests/videoChapters.test.mjs rag/tests/videoChat.test.mjs rag/tests/chat.test.mjs
+```

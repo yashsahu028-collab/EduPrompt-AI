@@ -1,5 +1,7 @@
 import { supabase } from './supabase';
 import { isCanonicalYoutube, MAX_LECTURE_SECONDS, MAX_YOUTUBE_SECONDS } from './videoChapters';
+import { parseVideoChatReply, MAX_VIDEO_QUESTION } from './videoChat';
+import type { VideoChatReply } from './videoChat';
 
 // Intentionally stricter than the RAG staging guard: local only.
 export function isVideoPreviewEnabled(flag: unknown, ref: unknown, url: unknown) {
@@ -51,11 +53,11 @@ export async function prepareVideo(file:File):Promise<VideoSource> {
   return {kind:'file',mimeType:file.type,base64,seconds};
 }
 
-export async function generateVideoPack(source:VideoSource):Promise<VideoPack> {
+async function invokeVideo(body:Record<string,unknown>):Promise<unknown> {
   if(!videoPreviewEnabled||!supabase) throw new Error('Video preview is available on the local test backend only.');
   const {data:{session}}=await supabase.auth.getSession();
   if(!session) throw new Error('Please sign in.');
-  const {data,error}=await supabase.functions.invoke('video-learning',{body:source});
+  const {data,error}=await supabase.functions.invoke('video-learning',{body});
   if(error) {
     let message='Video generation failed. Check the local Edge Function and try again.';
     try {
@@ -64,6 +66,11 @@ export async function generateVideoPack(source:VideoSource):Promise<VideoPack> {
     }catch{/* Do not display raw upstream details. */}
     throw new Error(message);
   }
+  return data;
+}
+
+export async function generateVideoPack(source:VideoSource):Promise<VideoPack> {
+  const data=await invokeVideo(source) as VideoPack|null;
   if(!data|| !['ready','insufficient_content'].includes(data.status) || typeof data.summary!=='string' ||
       !Array.isArray(data.notes)||!Array.isArray(data.quiz)||data.model!=='gemini-3.5-flash-lite'||
       data.sourceKind!==source.kind || data.startSeconds!==(source.kind==='youtube'?source.startSeconds:0) ||
@@ -75,4 +82,16 @@ export async function generateVideoPack(source:VideoSource):Promise<VideoPack> {
         typeof note.text!=='string'))
     throw new Error('Invalid video response.');
   return data as VideoPack;
+}
+
+
+export async function askVideoChapter(chapter:VideoPack,question:string,
+  history:{question:string;answer:string}[]):Promise<VideoChatReply> {
+  if(chapter.status!=='ready'||chapter.sourceKind!=='youtube'||!isCanonicalYoutube(chapter.sourceUrl))
+    throw new Error('Select a generated YouTube chapter.');
+  const clean=question.trim();
+  if(!clean||clean.length>MAX_VIDEO_QUESTION) throw new Error('Enter a question of up to 500 characters.');
+  const data=await invokeVideo({action:'ask',kind:'youtube',url:chapter.sourceUrl,
+    startSeconds:chapter.startSeconds,seconds:chapter.analysisSeconds,question:clean,history:history.slice(-3)});
+  return parseVideoChatReply(data,chapter);
 }
