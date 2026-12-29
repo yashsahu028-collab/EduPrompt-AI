@@ -210,3 +210,64 @@ Restart the local frontend after updating the worktree. Generate a
 and open the chapter from Saved video chapters. Check the three pieces
 of progress, then sign out/in with the same local test account and repeat.
 Existing unsaved session data will not survive a refresh.
+
+## Phase 3.5 — automatic lecture study (local preview)
+
+Phase 3.4 local database security tests passed on the student's Mac
+(RLS enabled; four owner policies, all eight integration checks PASS).
+The student also confirmed that the save/reopen frontend test works.
+
+The Full lecture tab accepts a public YouTube URL, an explicit start
+and end time from the video player, and segments of 30, 60 or 120 seconds.
+It plans contiguous, nonoverlapping requested windows with a shorter
+last window if necessary. The range is capped at the first two hours,
+and a batch is capped at 60 chapters; at 30 seconds that is 30 minutes,
+at 60 seconds one hour, and at 120 seconds up to two hours. Longer
+segments are not yet live-verified; start with a 30-second segment.
+More than 12 chapters requires confirmation because the requests may
+consume substantial AI quota. Video duration is not discovered or
+verified by the application.
+
+A temporary client-side queue reuses the existing authenticated,
+local-only video-learning Edge Function without schema or function
+changes. It makes one request at a time, waits 11 seconds after each
+request, and validates each pack and exact chapter identity. It records
+ready, insufficient-content and failed windows separately. The existing
+Edge Function retries one explicit upstream 503 when its time budget
+permits; the queue retries a local cooldown rejection once, but does
+not automatically retry provider quota, timeouts or other final errors.
+It pauses on quota/access/range/configuration failures or two consecutive
+failed windows. Resume operates only on waiting windows; Retry failed
+chapters operates only on failed windows. A user pause allows the
+in-flight request to finish but prevents the next request. Closing the
+page stops scheduling new work and does not cancel an in-flight request.
+
+The overview combines ready summaries and chronological, estimated
+timestamp notes; it explicitly reports incomplete coverage. The combined
+quiz uses ready chapter questions without another model call. Opening a
+chapter links it to existing manual chapter chat and quiz features; save
+individual chapters through Phase 3.4. The batch and combined quiz
+selections themselves are temporary; auto-save, background/persistent
+jobs, full uploaded lecture support and cross-video RAG are not included.
+Production remains disabled by the existing local-only route/API guards.
+
+### Local acceptance test
+1. Update only the isolated preview worktree; no migration is needed.
+2. Keep the local Edge Functions running; restart the local frontend.
+3. On Video Learning, select Full lecture and enter a public educational
+   video you can share, with a known duration of at least two minutes.
+   Set 0:00–2:00 and 30 seconds (four requests, plus possible retries).
+4. Process and observe per-chapter status, pause during a request,
+   then Continue remaining. Check the completed chapter is not repeated.
+5. Check the source-linked summary and note sections and combined quiz.
+   If a failed chapter occurs, use Retry failed chapters once after
+   checking the error. A quota warning is a reason to stop and wait.
+6. Open a ready chapter; ask a relevant question, answer the chapter quiz,
+   and save it. Refresh to verify saved chapter restoration (the batch
+   is expected to clear). Do not attempt a long batch until the short
+   multi-chapter preview succeeds.
+
+Automated tests simulate chapter generation, wrong-source rejection,
+nonoverlap, cooldown, pause/resume, quota protection, incomplete
+coverage and retry without calling Gemini. Live multi-chapter queue
+testing on the student's local backend remains required.

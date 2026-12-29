@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, FileVideo, Link, ListChecks, Sparkles, Timer, Video, ChevronRight, ExternalLink, MessageCircle, Send, Bookmark, Trash2 } from 'lucide-react';
+import { BookOpen, FileVideo, Link, ListChecks, Sparkles, Timer, Video, ChevronRight, ExternalLink, MessageCircle, Send, Bookmark, Trash2, Layers } from 'lucide-react';
 import { Button, Card, Field, Notice, PageHeader } from '../components/ui';
 import { generateVideoPack, prepareVideo, askVideoChapter } from '../lib/videoLearning';
 import type { VideoPack } from '../lib/videoLearning';
@@ -9,6 +9,7 @@ import type { VideoChats } from '../lib/videoChat';
 import { listSavedChapters, saveChapter, removeSavedChapter } from '../lib/videoStorage';
 import type { SavedVideoChapter } from '../lib/videoStorageData';
 import { useAuth } from './AuthContext';
+import VideoLecture from './VideoLecture';
 import './VideoLearning.css';
 
 export default function VideoLearning() {
@@ -37,7 +38,9 @@ function VideoWorkspace({userId}:{userId:string}) {
   const [storageMessage,setStorageMessage]=useState('');
   const [storageError,setStorageError]=useState('');
   const [sessionChoices,setSessionChoices]=useState<Record<string,Record<number,number>>>({});
-  const locked=busy||askBusy||storageBusy;
+  const [lectureMode,setLectureMode]=useState(false);
+  const [lectureRunning,setLectureRunning]=useState(false);
+  const locked=busy||askBusy||storageBusy||lectureRunning;
   const activeChapterKey=pack?.sourceKind==='youtube'?chapterKey(pack):'';
   const activeTurns=activeChapterKey?chats[activeChapterKey]??[]:[];
   const threadRef=useRef<HTMLDivElement|null>(null);
@@ -66,7 +69,7 @@ function VideoWorkspace({userId}:{userId:string}) {
     if(locked)return;
     const selected=row.pack,key=chapterKey(selected);
     const retained=retainChapter(chapters,selected);
-    setKind('youtube');setUrl(selected.sourceUrl!);setStart(time(selected.startSeconds));setSeconds(selected.analysisSeconds);
+    setLectureMode(false);setKind('youtube');setUrl(selected.sourceUrl!);setStart(time(selected.startSeconds));setSeconds(selected.analysisSeconds);
     setPack(selected);setChapters(retained);setChoices({...row.choices});
     setSessionChoices(old=>({...old,[key]:{...row.choices}}));
     setChats(old=>({...pruneVideoChats(old,retained),[key]:row.turns}));
@@ -121,15 +124,30 @@ function VideoWorkspace({userId}:{userId:string}) {
     finally {setBusy(false);}
   }
   function choose(next:'youtube'|'file') {
-    setKind(next);setPack(null);setError('');setChoices({});resetQuestion();
+    setLectureMode(false);setKind(next);setPack(null);setError('');setChoices({});resetQuestion();
   }
   const showChapter=(chapter:VideoPack)=>{
     setPack(chapter);setChoices(sessionChoices[chapterKey(chapter)]??{});setError('');resetQuestion();
   };
+  function openLectureChapter(chapter:VideoPack) {
+    if(locked)return;
+    const key=chapterKey(chapter);
+    const existing=chapters.find(p=>chapterKey(p)===key);
+    // Replacing study material may change quiz answers. Preserve choices only
+    // when reopening the same generated pack, not when replacing its quiz.
+    const retained=retainChapter(chapters,chapter);
+    const keepChoices=existing&&JSON.stringify(existing.quiz)===JSON.stringify(chapter.quiz);
+    setChapters(retained);setPack(chapter);setKind('youtube');
+    setUrl(chapter.sourceUrl!);setStart(time(chapter.startSeconds));setSeconds(chapter.analysisSeconds);
+    setChoices(keepChoices?sessionChoices[key]??{}:{});
+    setSessionChoices(old=>({...Object.fromEntries(Object.entries(old).filter(([k])=>retained.some(p=>chapterKey(p)===k))),[key]:keepChoices?old[key]??{}:{}}));
+    setChats(old=>pruneVideoChats(old,retained));setError('');setStorageMessage('');resetQuestion();
+    requestAnimationFrame(()=>document.getElementById('video-chapter-result')?.scrollIntoView({behavior:'smooth',block:'start'}));
+  }
   const next=pack?nextChapter(pack):null;
   const scheduleNext=()=>{
     if(!next||!pack?.sourceUrl) return;
-    setKind('youtube');setUrl(pack.sourceUrl);setStart(time(next.startSeconds));setSeconds(next.seconds);setError('');
+    setLectureMode(false);setKind('youtube');setUrl(pack.sourceUrl);setStart(time(next.startSeconds));setSeconds(next.seconds);setError('');
     document.getElementById('video-study-form')?.scrollIntoView({behavior:'smooth',block:'start'});
   };
   const durationOptions=[...new Set([5,15,30,60,120,seconds])].sort((a,b)=>a-b);
@@ -138,10 +156,12 @@ function VideoWorkspace({userId}:{userId:string}) {
     <div className="video-learning-layout">
       <Card className="video-input-card">
         <div className="video-mode-tabs" role="group" aria-label="Choose video source">
-          <Button type="button" variant={kind==='youtube'?'primary':'secondary'} disabled={locked} aria-pressed={kind==='youtube'} onClick={()=>choose('youtube')}><Link size={17}/> YouTube link</Button>
-          <Button type="button" variant={kind==='file'?'primary':'secondary'} disabled={locked} aria-pressed={kind==='file'} onClick={()=>choose('file')}><FileVideo size={17}/> Upload video</Button>
+          <Button type="button" variant={kind==='youtube'&&!lectureMode?'primary':'secondary'} disabled={locked} aria-pressed={kind==='youtube'&&!lectureMode} onClick={()=>choose('youtube')}><Link size={17}/> YouTube link</Button>
+          <Button type="button" variant={kind==='file'&&!lectureMode?'primary':'secondary'} disabled={locked} aria-pressed={kind==='file'&&!lectureMode} onClick={()=>choose('file')}><FileVideo size={17}/> Upload video</Button>
+          <Button type="button" variant={lectureMode?'primary':'secondary'} disabled={locked} aria-pressed={lectureMode} onClick={()=>{setLectureMode(true);setKind('youtube');setError('');}}><Layers size={17}/> Full lecture</Button>
         </div>
-        <form id="video-study-form" onSubmit={e=>{e.preventDefault();void generate();}}>
+        <VideoLecture hidden={!lectureMode} disabled={busy||askBusy||storageBusy} onRunningChange={setLectureRunning} onOpenChapter={openLectureChapter}/>
+        {!lectureMode&&<form id="video-study-form" onSubmit={e=>{e.preventDefault();void generate();}}>
           {kind==='youtube'?<><Field label="Public YouTube video URL">
             <input type="url" required placeholder="https://www.youtube.com/watch?v=…" value={url} onChange={e=>setUrl(e.target.value)} disabled={locked}/>
           </Field><div className="video-window-fields">
@@ -158,7 +178,7 @@ function VideoWorkspace({userId}:{userId:string}) {
           </Field>}
           <p className="video-hint">{kind==='youtube'?'Choose a start and chapter length within the video (up to the first two hours). Gemini receives the link and requested window; each chapter uses an AI request (one retry may occur on a temporary 503 error).':'Choose a short educational clip from your device.'} Only submit media you are authorized to share with Gemini. {kind==='youtube'?'Save a generated chapter explicitly to your local test account.':'Uploaded clips and their study packs remain temporary.'}</p>
           <Button type="submit" disabled={locked||(kind==='youtube'?!url.trim():!file)}><Sparkles size={17}/>{busy?'Analyzing video…':'Generate study pack'}</Button>
-        </form>
+        </form>}
         {busy&&<p role="status" className="video-hint">Video analysis may take up to a minute.</p>}
         {error&&<div role="alert"><Notice>{error}</Notice>
           {kind==='youtube'&&seconds>30&&/UPSTREAM_TEMPORARY|timed out/i.test(error)&&
@@ -193,8 +213,9 @@ function VideoWorkspace({userId}:{userId:string}) {
         {next&&<Button type="button" variant="secondary" disabled={locked} onClick={scheduleNext}>Prepare next chapter <ChevronRight size={16}/></Button>}
         <p className="video-hint">Ranges are requested windows, not confirmed video duration. Up to 24 chapters from one video stay in this session. Saved chapters can be reopened from your library.</p>
       </Card>}
-      {!pack&&!busy&&!error&&<Card className="video-empty"><Video size={36}/><h3>Your study pack will appear here</h3><p>Choose a video and generate study material.</p></Card>}
+      {!lectureMode&&!pack&&!busy&&!error&&<Card className="video-empty"><Video size={36}/><h3>Your study pack will appear here</h3><p>Choose a video and generate study material.</p></Card>}
       {pack?.status==='ready'&&<>
+        <div id="video-chapter-result" className="video-scroll-anchor"/>
         <Card className="video-result">
           <div className="video-chat-heading"><h3><BookOpen size={19}/> Summary</h3>
             {pack.sourceKind==='youtube'&&<Button type="button" variant="secondary" disabled={locked||storageLoading} onClick={()=>void saveCurrent()}><Bookmark size={16}/>{storageBusy?'Please wait…':'Save chapter'}</Button>}
