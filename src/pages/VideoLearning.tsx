@@ -1,14 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
-import { BookOpen, FileVideo, Link, ListChecks, Sparkles, Timer, Video, ChevronRight, ExternalLink, MessageCircle, Send } from 'lucide-react';
+import { BookOpen, FileVideo, Link, ListChecks, Sparkles, Timer, Video, ChevronRight, ExternalLink, MessageCircle, Send, Bookmark, Trash2 } from 'lucide-react';
 import { Button, Card, Field, Notice, PageHeader } from '../components/ui';
 import { generateVideoPack, prepareVideo, askVideoChapter } from '../lib/videoLearning';
 import type { VideoPack } from '../lib/videoLearning';
 import { time, parseVideoStart, timestampLink, chapterKey, retainChapter, nextChapter, MAX_LECTURE_SECONDS } from '../lib/videoChapters';
 import { historyForChapter, recordVideoTurn, pruneVideoChats, VIDEO_ABSTENTION, MAX_VIDEO_QUESTION } from '../lib/videoChat';
 import type { VideoChats } from '../lib/videoChat';
+import { listSavedChapters, saveChapter, removeSavedChapter } from '../lib/videoStorage';
+import type { SavedVideoChapter } from '../lib/videoStorageData';
+import { useAuth } from './AuthContext';
 import './VideoLearning.css';
 
 export default function VideoLearning() {
+  const {user}=useAuth();
+  return user?<VideoWorkspace key={user.id} userId={user.id}/>:null;
+}
+
+function VideoWorkspace({userId}:{userId:string}) {
   const [kind,setKind]=useState<'youtube'|'file'>('youtube');
   const [url,setUrl]=useState('');
   const [seconds,setSeconds]=useState(15);
@@ -23,7 +31,13 @@ export default function VideoLearning() {
   const [question,setQuestion]=useState('');
   const [askBusy,setAskBusy]=useState(false);
   const [askError,setAskError]=useState('');
-  const locked=busy||askBusy;
+  const [savedChapters,setSavedChapters]=useState<SavedVideoChapter[]>([]);
+  const [storageLoading,setStorageLoading]=useState(true);
+  const [storageBusy,setStorageBusy]=useState(false);
+  const [storageMessage,setStorageMessage]=useState('');
+  const [storageError,setStorageError]=useState('');
+  const [sessionChoices,setSessionChoices]=useState<Record<string,Record<number,number>>>({});
+  const locked=busy||askBusy||storageBusy;
   const activeChapterKey=pack?.sourceKind==='youtube'?chapterKey(pack):'';
   const activeTurns=activeChapterKey?chats[activeChapterKey]??[]:[];
   const threadRef=useRef<HTMLDivElement|null>(null);
@@ -31,6 +45,43 @@ export default function VideoLearning() {
     const thread=threadRef.current;
     if(thread) thread.scrollTop=thread.scrollHeight;
   },[activeChapterKey,activeTurns.length]);
+  useEffect(()=>{
+    let cancelled=false;
+    listSavedChapters(userId).then(rows=>{if(!cancelled)setSavedChapters(rows);})
+      .catch(e=>{if(!cancelled)setStorageError(e instanceof Error?e.message:'Could not load saved chapters.');})
+      .finally(()=>{if(!cancelled)setStorageLoading(false);});
+    return ()=>{cancelled=true;};
+  },[userId]);
+  async function saveCurrent() {
+    if(locked||storageLoading||!pack||pack.sourceKind!=='youtube')return;
+    setStorageBusy(true);setStorageError('');setStorageMessage('');
+    try {
+      const row=await saveChapter(userId,pack,activeTurns,choices);
+      setSavedChapters(old=>[row,...old.filter(x=>chapterKey(x.pack)!==chapterKey(row.pack))].slice(0,100));
+      setStorageMessage('Chapter, conversation and quiz choices saved to your local test account.');
+    } catch(e){setStorageError(e instanceof Error?e.message:'Could not save chapter.');}
+    finally{setStorageBusy(false);}
+  }
+  function openSaved(row:SavedVideoChapter) {
+    if(locked)return;
+    const selected=row.pack,key=chapterKey(selected);
+    const retained=retainChapter(chapters,selected);
+    setKind('youtube');setUrl(selected.sourceUrl!);setStart(time(selected.startSeconds));setSeconds(selected.analysisSeconds);
+    setPack(selected);setChapters(retained);setChoices({...row.choices});
+    setSessionChoices(old=>({...old,[key]:{...row.choices}}));
+    setChats(old=>({...pruneVideoChats(old,retained),[key]:row.turns}));
+    setError('');setStorageError('');setStorageMessage('Saved chapter restored.');resetQuestion();
+  }
+  async function deleteSaved(row:SavedVideoChapter) {
+    if(locked||!window.confirm('Delete this saved chapter and its study pack, quiz choices and conversation? Any open session copy remains until you leave.'))return;
+    setStorageBusy(true);setStorageError('');setStorageMessage('');
+    try {
+      await removeSavedChapter(userId,row.pack);
+      setSavedChapters(old=>old.filter(x=>chapterKey(x.pack)!==chapterKey(row.pack)));
+      setStorageMessage('Saved chapter deleted.');
+    }catch(e){setStorageError(e instanceof Error?e.message:'Could not delete saved chapter.');}
+    finally{setStorageBusy(false);}
+  }
   function resetQuestion() { setQuestion('');setAskError(''); }
   async function ask() {
     if(locked||!pack||pack.sourceKind!=='youtube'||!question.trim()) return;
@@ -63,6 +114,7 @@ export default function VideoLearning() {
       if(result.sourceKind==='youtube') {
         const retained=retainChapter(chapters,result);
         setChapters(retained);
+        setSessionChoices(old=>({...Object.fromEntries(Object.entries(old).filter(([key])=>retained.some(p=>chapterKey(p)===key))),[chapterKey(result)]:{}}));
         setChats(old=>pruneVideoChats(old,retained));
       }
     } catch(e) {setError(e instanceof Error?e.message:'Video processing failed.');}
@@ -72,7 +124,7 @@ export default function VideoLearning() {
     setKind(next);setPack(null);setError('');setChoices({});resetQuestion();
   }
   const showChapter=(chapter:VideoPack)=>{
-    setPack(chapter);setChoices({});setError('');resetQuestion();
+    setPack(chapter);setChoices(sessionChoices[chapterKey(chapter)]??{});setError('');resetQuestion();
   };
   const next=pack?nextChapter(pack):null;
   const scheduleNext=()=>{
@@ -104,7 +156,7 @@ export default function VideoLearning() {
           </div></>:<Field label="MP4 or WebM (up to 3 MB and 60 seconds)">
             <input type="file" accept="video/mp4,video/webm" required onChange={e=>setFile(e.target.files?.[0]??null)} disabled={locked}/>
           </Field>}
-          <p className="video-hint">{kind==='youtube'?'Choose a start and chapter length within the video (up to the first two hours). Gemini receives the link and requested window; each chapter uses an AI request (one retry may occur on a temporary 503 error).':'Choose a short educational clip from your device.'} Only submit media you are authorized to share with Gemini. Study packs are held in this page only, not saved to your account.</p>
+          <p className="video-hint">{kind==='youtube'?'Choose a start and chapter length within the video (up to the first two hours). Gemini receives the link and requested window; each chapter uses an AI request (one retry may occur on a temporary 503 error).':'Choose a short educational clip from your device.'} Only submit media you are authorized to share with Gemini. {kind==='youtube'?'Save a generated chapter explicitly to your local test account.':'Uploaded clips and their study packs remain temporary.'}</p>
           <Button type="submit" disabled={locked||(kind==='youtube'?!url.trim():!file)}><Sparkles size={17}/>{busy?'Analyzing video…':'Generate study pack'}</Button>
         </form>
         {busy&&<p role="status" className="video-hint">Video analysis may take up to a minute.</p>}
@@ -114,6 +166,20 @@ export default function VideoLearning() {
               Use a 30-second chapter
             </Button>}
         </div>}
+      </Card>
+      <Card className="video-chapter-card">
+        <div className="video-chapter-heading"><h3>Saved video chapters</h3><span>{savedChapters.length} shown</span></div>
+        {storageLoading?<p role="status" className="video-hint">Loading your library…</p>:savedChapters.length===0?<p className="video-hint">No saved chapters yet. Generate a YouTube chapter, then save it below.</p>:<div className="video-chapter-list">
+          {savedChapters.map(row=><div className="video-saved-row" key={chapterKey(row.pack)}>
+            <button type="button" className="video-chapter" disabled={locked} onClick={()=>openSaved(row)}>
+              <span><b>{time(row.pack.startSeconds)} – {time(row.pack.startSeconds+row.pack.analysisSeconds)}</b><small>{row.pack.summary}</small></span><ChevronRight size={16}/>
+            </button>
+            <button type="button" className="video-delete" aria-label={'Delete saved chapter '+time(row.pack.startSeconds)+' '+row.pack.sourceUrl} disabled={locked} onClick={()=>void deleteSaved(row)}><Trash2 size={17}/></button>
+          </div>)}
+        </div>}
+        <p className="video-hint">Latest 100 saved chapters. Opening one restores the last saved version without using AI quota.</p>
+        {storageMessage&&<p role="status" className="video-hint">{storageMessage}</p>}
+        {storageError&&<div role="alert"><Notice>{storageError}</Notice></div>}
       </Card>
       {kind==='youtube'&&chapters.length>0&&<Card className="video-chapter-card">
         <div className="video-chapter-heading"><h3>Session chapters</h3><span>{chapters.length} generated</span></div>
@@ -125,12 +191,14 @@ export default function VideoLearning() {
           </button>)}
         </div>
         {next&&<Button type="button" variant="secondary" disabled={locked} onClick={scheduleNext}>Prepare next chapter <ChevronRight size={16}/></Button>}
-        <p className="video-hint">Ranges are requested windows, not confirmed video duration. Up to 24 chapters from one video stay available until you leave or reload this page.</p>
+        <p className="video-hint">Ranges are requested windows, not confirmed video duration. Up to 24 chapters from one video stay in this session. Saved chapters can be reopened from your library.</p>
       </Card>}
       {!pack&&!busy&&!error&&<Card className="video-empty"><Video size={36}/><h3>Your study pack will appear here</h3><p>Choose a video and generate study material.</p></Card>}
       {pack?.status==='ready'&&<>
         <Card className="video-result">
-          <h3><BookOpen size={19}/> Summary</h3><p className="video-hint">{pack.sourceKind==='youtube'?'Requested chapter: '+time(pack.startSeconds)+' – '+time(pack.startSeconds+pack.analysisSeconds):'Uploaded video'}</p><p>{pack.summary}</p>
+          <div className="video-chat-heading"><h3><BookOpen size={19}/> Summary</h3>
+            {pack.sourceKind==='youtube'&&<Button type="button" variant="secondary" disabled={locked||storageLoading} onClick={()=>void saveCurrent()}><Bookmark size={16}/>{storageBusy?'Please wait…':'Save chapter'}</Button>}
+          </div><p className="video-hint">{pack.sourceKind==='youtube'?'Requested chapter: '+time(pack.startSeconds)+' – '+time(pack.startSeconds+pack.analysisSeconds):'Uploaded video'}</p><p>{pack.summary}</p>
         </Card>
         <Card className="video-result">
           <h3><Timer size={19}/> Timestamped notes</h3>
@@ -173,17 +241,26 @@ export default function VideoLearning() {
           </form>
           {askBusy&&<p className="video-hint" role="status">Analyzing the selected chapter…</p>}
           {askError&&<div role="alert"><Notice>{askError}</Notice></div>}
-          <p className="video-hint">Conversation is temporary and scoped to this chapter. Each question makes a fresh Gemini request. Wait at least 10 seconds between AI requests.</p>
+          <p className="video-hint">Conversation is scoped to this chapter. Save again after new messages or clearing chat to update the stored version. Each question makes a fresh Gemini request. Wait at least 10 seconds between AI requests.</p>
         </Card>}
         <Card className="video-result">
           <h3><ListChecks size={19}/> Practice quiz</h3>
           {pack.quiz.map((q,i)=><fieldset key={i} className="video-question">
             <legend>{i+1}. {q.question}</legend>
             {q.options.map((option,j)=><label key={j} className="video-option">
-              <input type="radio" name={'video-q-'+i} checked={choices[i]===j} onChange={()=>setChoices(old=>({...old,[i]:j}))}/>{option}
+              <input type="radio" name={'video-q-'+i} checked={choices[i]===j} disabled={locked} onChange={()=>{
+                const updated={...choices,[i]:j};setChoices(updated);
+                if(activeChapterKey)setSessionChoices(old=>({...old,[activeChapterKey]:updated}));
+              }}/>{option}
             </label>)}
             {choices[i]!==undefined&&<p className="video-hint" role="status"><b>{choices[i]===q.answerIndex?'Correct.':'Correct answer: '+q.options[q.answerIndex]+'.'}</b> {q.explanation}</p>}
           </fieldset>)}
+          {pack.sourceKind==='youtube'&&<>
+            <p className="video-hint">Save again after answering the quiz or chatting to keep the latest progress.</p>
+            <Button type="button" disabled={locked||storageLoading} onClick={()=>void saveCurrent()}><Bookmark size={16}/>{storageBusy?'Please wait…':'Save chapter and progress'}</Button>
+            {storageMessage&&<p className="video-hint" role="status">{storageMessage}</p>}
+            {storageError&&<div role="alert"><Notice>{storageError}</Notice></div>}
+          </>}
         </Card>
       </>}
     </div>

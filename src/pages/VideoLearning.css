@@ -51,3 +51,8 @@
 .video-chat-form {display:grid;gap:10px;}
 .video-chat-form textarea {min-height:76px;resize:vertical;}
 .video-chat-form > .btn {justify-self:start;}
+.video-saved-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:stretch;gap:8px;}
+.video-delete {display:grid;place-items:center;align-self:center;border:1px solid var(--line);border-radius:9px;background:transparent;color:var(--muted);padding:10px;cursor:pointer;}
+.video-delete:hover {color:#b91c1c;border-color:#b91c1c;}
+.video-delete:focus-visible {outline:2px solid var(--blue);outline-offset:2px;}
+.video-delete:disabled {opacity:.55;cursor:default;}

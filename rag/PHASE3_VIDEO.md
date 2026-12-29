@@ -174,3 +174,35 @@ Automated regression command:
 ```sh
 node --test rag/tests/video.test.mjs rag/tests/videoChapters.test.mjs rag/tests/videoChat.test.mjs rag/tests/chat.test.mjs
 ```
+
+## Phase 3.4 — saved video chapters (local only)
+
+The dedicated `video_study_chapters_v1` table stores ready YouTube study
+packs, up to 12 chapter-specific exchanges and quiz choices per account.
+The composite key is owner, video ID, start and duration. Row-level
+security and explicit grants restrict all four operations to the owner.
+No video bytes, Gemini secrets or production tables are involved.
+Saving is explicit; save again after chatting, clearing chat or taking
+a quiz. Opening a saved chapter replaces its temporary copy with the last
+saved version and makes no Gemini call. The library lists the 100 most
+recent saved entries. File-based packs are still temporary. The data
+persists across browser refresh/login while the local database persists;
+resetting or deleting the local database removes it.
+
+For an existing running local preview, from the isolated worktree:
+```sh
+bash rag/local_video_storage.sh
+node rag/test_video_storage.mjs
+```
+The helper checks the local preview environment, rejects a hosted link,
+and uses the explicit local CLI query flag. It applies only the additive
+preview SQL. No database reset, remote migration or Edge deployment.
+The integration test uses two synthetic local users, exercises owner
+save/reload/update/delete, anonymous and cross-user denials, owner
+reassignment and metadata validation; it removes its test users.
+If the CLI flags are not supported, stop rather than use a remote target.
+Restart the local frontend after updating the worktree. Generate a
+30-second chapter, ask a question, select a quiz answer, save, refresh,
+and open the chapter from Saved video chapters. Check the three pieces
+of progress, then sign out/in with the same local test account and repeat.
+Existing unsaved session data will not survive a refresh.
