@@ -21,4 +21,6 @@ if [[ "$help" != *--file* ]]; then
   exit 1
 fi
 supabase db query --local --file rag/sql/video_staging.sql
+# Verify the isolated table is visible and RLS was enabled before reporting success.
+supabase db query --local "select c.relname as table_name, c.relrowsecurity as rls_enabled, (select count(*) from pg_policies where schemaname = 'public' and tablename = c.relname) as policy_count from pg_class c where c.oid = 'public.video_study_chapters_v1'::regclass"
 echo 'Local video chapter table applied. No production changes.'

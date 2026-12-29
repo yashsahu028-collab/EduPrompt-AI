@@ -196,7 +196,11 @@ node rag/test_video_storage.mjs
 ```
 The helper checks the local preview environment, rejects a hosted link,
 and uses the explicit local CLI query flag. It applies only the additive
-preview SQL. No database reset, remote migration or Edge deployment.
+preview SQL. The SQL runs as a single atomic PostgreSQL DO block because
+the CLI uses prepared statements and rejects multiple top-level commands.
+The helper then reports the table's RLS and policy count (expected: true
+and four); run the integration test below to verify access behavior.
+No database reset, remote migration or Edge deployment.
 The integration test uses two synthetic local users, exercises owner
 save/reload/update/delete, anonymous and cross-user denials, owner
 reassignment and metadata validation; it removes its test users.
