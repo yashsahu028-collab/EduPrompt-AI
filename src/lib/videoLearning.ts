@@ -10,7 +10,7 @@ export const videoPreviewEnabled = isVideoPreviewEnabled(
   import.meta.env.VITE_SUPABASE_URL,
 );
 export const VIDEO_MAX_BYTES = 3 * 1024 * 1024;
-export type VideoSource = {kind:'youtube';url:string} |
+export type VideoSource = {kind:'youtube';url:string;seconds:number} |
   {kind:'file';mimeType:string;base64:string;seconds:number};
 export type VideoPack = {
   status:'ready'|'insufficient_content'; summary:string;

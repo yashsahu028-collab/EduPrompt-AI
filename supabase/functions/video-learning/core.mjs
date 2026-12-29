@@ -29,7 +29,12 @@ export function canonicalYoutube(value) {
 }
 export function validateRequest(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new VideoError(400, 'Invalid request.');
-  if (value.kind === 'youtube') return { kind: 'youtube', url: canonicalYoutube(value.url), seconds: MAX_SECONDS };
+  if (value.kind === 'youtube') {
+    const seconds=value.seconds===undefined?MAX_SECONDS:value.seconds;
+    if (!Number.isInteger(seconds) || seconds<1 || seconds>MAX_SECONDS)
+      throw new VideoError(400, 'Select a clip of up to 60 seconds.');
+    return { kind: 'youtube', url: canonicalYoutube(value.url), seconds };
+  }
   if (value.kind !== 'file' || !['video/mp4','video/webm'].includes(value.mimeType) ||
       typeof value.base64 !== 'string' || !Number.isInteger(value.seconds) ||
       value.seconds < 1 || value.seconds > MAX_SECONDS) throw new VideoError(400, 'Choose an MP4 or WebM clip of up to 60 seconds.');
@@ -104,6 +109,57 @@ async function readBody(req) {
   } finally {reader.releaseLock();}
   try { return JSON.parse(text); } catch { throw new VideoError(400,'Invalid JSON.'); }
 }
+// Classify provider errors without disclosing raw upstream bodies, URLs, keys,
+ // media, prompts or account details. Unknown errors remain unknown.
+export function classifyProviderError(status, payload, kind) {
+  const err=payload?.error;
+  const msg=typeof err?.message==='string'?err.message.slice(0,4096).toLowerCase():'';
+  const reasons=Array.isArray(err?.details)?err.details.slice(0,20).map(d=>d?.reason):[];
+  let code='REQUEST_FAILED', advice='Try again with a short public clip or an MP4.';
+  if (status===429 || err?.status==='RESOURCE_EXHAUSTED') {
+    code='QUOTA'; advice='Gemini usage limit reached. Wait or check your quota.';
+  } else if (status===401 || status===403 || reasons.some(x=>['API_KEY_INVALID','API_KEY_SERVICE_BLOCKED','API_KEY_HTTP_REFERRER_BLOCKED','API_KEY_IP_ADDRESS_BLOCKED'].includes(x)) || /api key (?:not valid|invalid|expired)|invalid api key/.test(msg)) {
+    code='API_ACCESS'; advice='Check the Gemini key, API restrictions and model access in the local environment.';
+  } else if (/billing|paid (?:tier|plan)|payment required/.test(msg) || status===402) {
+    code='BILLING'; advice='Check the Gemini account plan and billing eligibility before trying again.';
+  } else if (status===404 && /model|generatecontent/.test(msg) || /model.{0,80}(?:not (?:found|supported)|does not support)|not supported for generatecontent/.test(msg)) {
+    code='MODEL_ACCESS'; advice='This model or request capability may be unavailable to your key.';
+  } else if (/end.?offset|start.?offset|video.?metadata|clip.{0,40}(?:duration|range)|offset.{0,40}(?:duration|range)/.test(msg)) {
+    code='CLIP_RANGE'; advice=kind==='youtube'?'Choose a shorter analysis window within the video duration.':'Try a different clip with a valid duration.';
+  } else if (/response.?schema|response.?mime.?type|structured output|json schema/.test(msg)) {
+    code='OUTPUT_SCHEMA'; advice='Gemini rejected the structured-output configuration; report this code.';
+  } else if (/mime.?type|media format|unsupported file type|video format|decode/.test(msg)) {
+    code='MEDIA_FORMAT'; advice='Gemini could not recognize the media format; report this code or try an MP4.';
+  } else if (kind==='youtube' && (/private video|age.?restricted|not public|video.{0,50}(?:unavailable|not found|inaccessible|not accessible)|(?:unable|failed|could not).{0,50}(?:retrieve|fetch|access).{0,50}(?:youtube|video)|youtube.{0,40}(?:not found|unavailable|not supported|not allowed)/.test(msg))) {
+    code='VIDEO_ACCESS'; advice='Try a different public, playable educational video without restrictions.';
+  } else if (status>=500) {
+    code='UPSTREAM_TEMPORARY'; advice='Gemini returned a service error. Wait and retry once.';
+  } else if (status===400) {
+    code='INVALID_REQUEST'; advice='Gemini rejected the request. Try a 15-second window or short MP4 and report this code.';
+  }
+  const safeStatus=Number.isInteger(status)&&status>=100&&status<=599?status:502;
+  return {code, message:'Gemini HTTP '+safeStatus+' ['+code+']: '+advice, status:code==='QUOTA'?429:502};
+}
+async function safeProviderError(response, kind) {
+  // Read at most 16 KiB of upstream diagnostics. Only fixed strings leave this function.
+  let payload=null;
+  if(response.body) {
+    const reader=response.body.getReader(); let size=0, text='';
+    const decoder=new TextDecoder();
+    try {
+      while(true) {
+        const {done,value}=await reader.read();
+        if(done) { text+=decoder.decode(); payload=JSON.parse(text); break; }
+        size+=value.byteLength;
+        if(size>16384) { await reader.cancel(); break; }
+        text+=decoder.decode(value,{stream:true});
+      }
+    } catch { /* Non-JSON or oversized diagnostic. */ }
+    finally { reader.releaseLock(); }
+  }
+  const info=classifyProviderError(response.status,payload,kind);
+  return new VideoError(info.status,info.message);
+}
 export function createHandler(config, fetcher=fetch) {
   const enabled=localEnabled(config);
   // Per-runtime in-flight and cooldown controls are deliberately preview-only,
@@ -139,10 +195,12 @@ export function createHandler(config, fetcher=fetch) {
       const response=await fetcher('https://generativelanguage.googleapis.com/v1beta/models/'+MODEL+':generateContent',
         {method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':config.geminiKey},
           redirect:'error',signal:AbortSignal.timeout(55000),body:JSON.stringify(generationRequest(input))});
-      if(!response.ok) throw new VideoError(response.status===429?429:502,
-        response.status===429?'Gemini usage limit reached. Try again later.':'Gemini could not process this video. Check that it is public or try a short MP4.');
+      if(!response.ok) throw await safeProviderError(response,input.kind);
       const result=await response.json(); const candidate=result?.candidates?.[0];
-      if(candidate?.finishReason!=='STOP'||!Array.isArray(candidate.content?.parts)) throw new VideoError(502,'The AI response was incomplete or blocked.');
+      if(candidate?.finishReason!=='STOP'||!Array.isArray(candidate.content?.parts)) {
+        const reason=['MAX_TOKENS','SAFETY','RECITATION','PROHIBITED_CONTENT','BLOCKLIST','SPII'].includes(candidate?.finishReason)?candidate.finishReason:'NO_COMPLETE_RESPONSE';
+        throw new VideoError(502,'Gemini ['+reason+']: The AI response was incomplete or blocked. Try a shorter, clearer video.');
+      }
       const text=candidate.content.parts.filter(p=>!p.thought&&typeof p.text==='string').map(p=>p.text).join('');
       if(text.length>16000) throw new VideoError(502,'The AI response exceeded the limit.');
       let parsed; try {parsed=JSON.parse(text);} catch {throw new VideoError(502,'The AI response was not valid JSON.');}

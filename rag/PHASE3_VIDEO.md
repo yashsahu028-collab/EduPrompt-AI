@@ -60,3 +60,12 @@ Automated mock-provider/security tests: `node --test rag/tests/video.test.mjs`.
 Actual Gemini video calls are not covered by mocked tests. Do not promote
 this pilot to production until both video paths, quota/latency, privacy, and
 operational limits have been tested.
+
+## Troubleshooting Gemini errors (Phase 3.1.1)
+The YouTube form now lets you choose 5, 15, 30 or 60 seconds (15 default).
+Pick a window shorter than the video. The provider may still reject a URL,
+clip, permission or schema. The app displays a fixed category and HTTP status
+(e.g. HTTP 400 [CLIP_RANGE]); raw upstream responses and secrets are not shown.
+A successful HTML page is not proof of live video generation. If a request
+fails, report the displayed code and whether an authorized short MP4 works.
+No change has been made to the model, hosting or source media handling.

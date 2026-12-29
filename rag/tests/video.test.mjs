@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canonicalYoutube, validateRequest, generationRequest, validateResult, createHandler, localEnabled, MODEL, MAX_BYTES } from '../../supabase/functions/video-learning/core.mjs';
+import { canonicalYoutube, validateRequest, generationRequest, validateResult, createHandler, localEnabled, MODEL, MAX_BYTES, classifyProviderError } from '../../supabase/functions/video-learning/core.mjs';
 const config={enabled:'true',stageRef:'local-eduprompt',supabaseUrl:'http://kong:8000',anonKey:'test-anon',geminiKey:'test-secret'};
 const url='https://www.youtube.com/watch?v=abcdefghijk';
 const input={kind:'youtube',url};
@@ -73,4 +73,31 @@ test('provider quota/error and malformed responses are sanitized, no raw upstrea
     const handler=createHandler(config,async target=>target.endsWith('/user')?json({id:'student'}):failure);
     const res=await handler(request());assert.equal(res.status,expected);assert.doesNotMatch(await res.text(),/SECRET|test-secret/);
   }
+});
+
+test('selectable YouTube clip duration stays bounded and defaults to the earlier 60s contract',()=>{
+  assert.equal(validateRequest(input).seconds,60);
+  assert.equal(generationRequest(validateRequest({...input,seconds:15})).contents[0].parts[0].videoMetadata.endOffset,'15s');
+  for(const seconds of [0,61,-1,1.5,'15',null]) assert.throws(()=>validateRequest({...input,seconds}));
+});
+test('Gemini errors distinguish quota, invalid key, billing, clip range, schema, file format, unavailable video, model and unknown error',()=>{
+  const cases=[
+    [429,'Quota exceeded','QUOTA'],[400,'API key not valid. Please pass a valid API key.','API_ACCESS'],
+    [403,'Permission denied','API_ACCESS'],[400,'Billing required','BILLING'],
+    [400,'endOffset exceeds video duration','CLIP_RANGE'],[400,'responseSchema invalid','OUTPUT_SCHEMA'],
+    [400,'MIME type invalid','MEDIA_FORMAT'],[400,'Video is unavailable','VIDEO_ACCESS'],
+    [404,'Model not found','MODEL_ACCESS'],[500,'Internal error','UPSTREAM_TEMPORARY'],
+    [400,'SECRET marker not recognized','INVALID_REQUEST']
+  ];
+  for(const [status,message,expected] of cases) {
+    const result=classifyProviderError(status,{error:{message}},'youtube');
+    assert.equal(result.code,expected);assert.match(result.message,new RegExp('HTTP '+status));assert.doesNotMatch(result.message,/SECRET/);
+  }
+});
+test('provider error response returns only fixed diagnostic, never URL/key/raw body',async()=>{
+  const handler=createHandler(config,async target=>target.endsWith('/user')?json({id:'student'}):
+    json({error:{message:'endOffset exceeds video duration SECRET '+url,details:[{reason:'OTHER',metadata:{key:config.geminiKey}}]}},400));
+  const res=await handler(request({...input,seconds:15}));const response=await res.json();
+  assert.equal(res.status,502);assert.match(response.error,/HTTP 400 \[CLIP_RANGE\]/);
+  assert.doesNotMatch(response.error,/SECRET|test-secret|abcdefghijk/);
 });
