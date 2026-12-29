@@ -115,3 +115,17 @@ Automated tests: node --test rag/tests/video.test.mjs
 rag/tests/videoChapters.test.mjs rag/tests/chat.test.mjs (one command).
 Actual nonzero video offsets and 120-second calls require
 live local browser/provider testing. No migrations or deployment needed.
+
+
+### Phase 3.2.1 — temporary Gemini 503 recovery
+A live test generated the first two 30-second chapters (0:00–0:30 and
+0:30–1:00). A subsequent 120-second request returned Gemini HTTP 503
+(UPSTREAM_TEMPORARY); success for that longer window remains unverified.
+The direct REST adapter now retries an explicit 503 at most once, using
+a short jittered delay and honoring Retry-After when it fits the original
+55-second provider deadline. It does not retry timeouts, quota or client
+errors, and does not switch models. The retry can consume additional
+Gemini quota. If both attempts fail, try a 30-second chapter using the
+new form shortcut; it does not initiate an additional request itself.
+Prior successfully generated chapters are retained after a failed call.
+No production endpoint, schema, or database changes.

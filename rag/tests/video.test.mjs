@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { canonicalYoutube, validateRequest, generationRequest, validateResult, createHandler, localEnabled, MODEL, MAX_BYTES, classifyProviderError } from '../../supabase/functions/video-learning/core.mjs';
+import { canonicalYoutube, validateRequest, generationRequest, validateResult, createHandler, localEnabled, MODEL, MAX_BYTES, classifyProviderError, requestGemini } from '../../supabase/functions/video-learning/core.mjs';
 const config={enabled:'true',stageRef:'local-eduprompt',supabaseUrl:'http://kong:8000',anonKey:'test-anon',geminiKey:'test-secret'};
 const url='https://www.youtube.com/watch?v=abcdefghijk';
 const input={kind:'youtube',url};
@@ -129,4 +129,56 @@ test('chapter response source and requested range come from validated input, not
   assert.equal(response.startSeconds,90);
   assert.equal(response.analysisSeconds,30);
   assert.deepEqual(response.notes.map(x=>x.second),[92,95]);
+});
+
+
+test('explicit 503 retries once after a short jittered delay and returns successful provider output',async()=>{
+  let clock=0;const delays=[];const requests=[];
+  const response=await requestGemini(validateRequest({...input,seconds:120}),'test-secret',async(target,init)=>{
+    requests.push({target,init});
+    return requests.length===1?json({error:{status:'UNAVAILABLE'}},503):upstream();
+  },{now:()=>clock,wait:async ms=>{delays.push(ms);clock+=ms;},random:()=>0.5});
+  assert.equal(response.status,200);assert.equal(requests.length,2);
+  assert.deepEqual(delays,[1250]);assert.equal(requests[0].init.body,requests[1].init.body);
+  assert.equal(requests[0].target,requests[1].target);
+});
+test('repeated 503 stops at two attempts and respects Retry-After',async()=>{
+  let clock=0,calls=0;const delays=[];
+  const response=await requestGemini(validateRequest(input),'test-secret',async()=>{
+    calls++;
+    return new Response('{}',{status:503,headers:{'Retry-After':'3'}});
+  },{now:()=>clock,wait:async ms=>{delays.push(ms);clock+=ms;},random:()=>0});
+  assert.equal(response.status,503);assert.equal(calls,2);assert.deepEqual(delays,[3000]);
+});
+test('quota, client errors, success, and ambiguous timeouts are not retried',async()=>{
+  for(const status of [200,400,401,403,429,500]) {
+    let calls=0;
+    const response=await requestGemini(validateRequest(input),'test-secret',async()=>{calls++;return json({},status);},
+      {wait:async()=>{throw new Error('unexpected retry');}});
+    assert.equal(response.status,status);assert.equal(calls,1);
+  }
+  let calls=0;
+  await assert.rejects(requestGemini(validateRequest(input),'test-secret',async()=>{calls++;throw new DOMException('timeout','TimeoutError');},
+    {wait:async()=>{throw new Error('unexpected retry');}}),{name:'TimeoutError'});
+  assert.equal(calls,1);
+});
+test('503 is not retried when Retry-After or elapsed time would exhaust the budget',async()=>{
+  for(const [elapsed, retryAfter] of [[0,'120'],[48000,'1']]) {
+    let clock=0,calls=0;
+    const response=await requestGemini(validateRequest(input),'test-secret',async()=>{calls++;clock+=elapsed;
+      return new Response('{}',{status:503,headers:{'Retry-After':retryAfter}});
+    },{now:()=>clock,wait:async()=>{throw new Error('unexpected retry');},random:()=>0});
+    assert.equal(response.status,503);assert.equal(calls,1);
+  }
+});
+test('503 retry uses same validated source and auth only once through the handler',async()=>{
+  let clock=0,authCalls=0,providerCalls=0;
+  const handler=createHandler(config,async target=>{
+    if(target.endsWith('/user')) {authCalls++;return json({id:'student'});}
+    providerCalls++;return providerCalls===1?json({},503):upstream();
+  },{now:()=>clock,wait:async ms=>{clock+=ms;},random:()=>0});
+  const res=await handler(request({...input,startSeconds:30,seconds:120}));
+  assert.equal(res.status,200);assert.equal(authCalls,1);assert.equal(providerCalls,2);
+  assert.equal((await res.json()).startSeconds,30);
+  assert.equal((await handler(request())).status,429);
 });

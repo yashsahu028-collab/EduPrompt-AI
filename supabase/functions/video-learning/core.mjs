@@ -139,7 +139,7 @@ export function classifyProviderError(status, payload, kind) {
   } else if (kind==='youtube' && (/private video|age.?restricted|not public|video.{0,50}(?:unavailable|not found|inaccessible|not accessible)|(?:unable|failed|could not).{0,50}(?:retrieve|fetch|access).{0,50}(?:youtube|video)|youtube.{0,40}(?:not found|unavailable|not supported|not allowed)/.test(msg))) {
     code='VIDEO_ACCESS'; advice='Try a different public, playable educational video without restrictions.';
   } else if (status>=500) {
-    code='UPSTREAM_TEMPORARY'; advice='Gemini returned a service error. Wait and retry once.';
+    code='UPSTREAM_TEMPORARY'; advice='Gemini is temporarily unavailable. Wait, retry later, or use a shorter chapter.';
   } else if (status===400) {
     code='INVALID_REQUEST'; advice='Gemini rejected the request. Try a 15-second window or short MP4 and report this code.';
   }
@@ -166,7 +166,40 @@ async function safeProviderError(response, kind) {
   const info=classifyProviderError(response.status,payload,kind);
   return new VideoError(info.status,info.message);
 }
-export function createHandler(config, fetcher=fetch) {
+// Retry only an explicit 503, once, within the original 55-second
+// provider budget. No automatic retry on timeouts, quota or client errors;
+// a retried call can still consume Gemini quota. Do not switch models.
+export async function requestGemini(input, apiKey, fetcher=fetch, {
+  now=Date.now, wait=ms=>new Promise(resolve=>setTimeout(resolve,ms)), random=Math.random
+}={}) {
+  const deadline=now()+55000;
+  const url='https://generativelanguage.googleapis.com/v1beta/models/'+MODEL+':generateContent';
+  const headers={'Content-Type':'application/json','x-goog-api-key':apiKey};
+  const body=JSON.stringify(generationRequest(input));
+  const send=()=> {
+    const remaining=Math.floor(deadline-now());
+    if(remaining<=0) throw new VideoError(504,'Gemini processing timed out. Try a shorter chapter.');
+    return fetcher(url,{method:'POST',headers,redirect:'error',
+      signal:AbortSignal.timeout(remaining),body});
+  };
+  const first=await send();
+  if(first.status!==503) return first;
+  const retryAfter=first.headers.get('retry-after');
+  let minimum=0;
+  if(retryAfter) {
+    if(/^\d+(?:\.\d+)?$/.test(retryAfter)) minimum=Number(retryAfter)*1000;
+    else {const when=Date.parse(retryAfter); if(Number.isFinite(when)) minimum=Math.max(0,when-now());}
+  }
+  const delay=Math.max(minimum,1000)+Math.floor(random()*500);
+  // Preserve the first response for safe diagnostics when retrying would
+  // exceed the request budget or leave practically no time for inference.
+  if(!Number.isFinite(delay)||deadline-now()-delay<10000) return first;
+  try { await first.body?.cancel(); } catch { /* Discard upstream error body. */ }
+  await wait(delay);
+  if(deadline-now()<10000) throw new VideoError(504,'Gemini processing timed out. Try a shorter chapter.');
+  return send();
+}
+export function createHandler(config, fetcher=fetch, retryOptions) {
   const enabled=localEnabled(config);
   // Per-runtime in-flight and cooldown controls are deliberately preview-only,
   // not a distributed production quota mechanism.
@@ -198,9 +231,7 @@ export function createHandler(config, fetcher=fetch) {
       const input=validateRequest(await readBody(req));
       if(active.has(userId)||recent.has(userId)||active.size>=3) throw new VideoError(429,'Please wait before starting another video.');
       active.add(userId); acquired=true;
-      const response=await fetcher('https://generativelanguage.googleapis.com/v1beta/models/'+MODEL+':generateContent',
-        {method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':config.geminiKey},
-          redirect:'error',signal:AbortSignal.timeout(55000),body:JSON.stringify(generationRequest(input))});
+      const response=await requestGemini(input,config.geminiKey,fetcher,retryOptions);
       if(!response.ok) throw await safeProviderError(response,input.kind);
       const result=await response.json(); const candidate=result?.candidates?.[0];
       if(candidate?.finishReason!=='STOP'||!Array.isArray(candidate.content?.parts)) {
@@ -213,7 +244,8 @@ export function createHandler(config, fetcher=fetch) {
       return respond(200,{...validateResult(parsed,input.seconds,input.startSeconds),model:MODEL,analysisSeconds:input.seconds,startSeconds:input.startSeconds,sourceKind:input.kind,sourceUrl:input.kind==='youtube'?input.url:null});
     } catch(err) {
       if(err instanceof VideoError) return respond(err.status,{error:err.message});
-      return respond(err?.name==='TimeoutError'||err?.name==='AbortError'?504:502,{error:'Video processing could not complete. Try again.'});
+      const timedOut=err?.name==='TimeoutError'||err?.name==='AbortError';
+      return respond(timedOut?504:502,{error:timedOut?'Gemini processing timed out. Try a shorter chapter.':'Video processing could not complete. Try again.'});
     } finally {
       if(acquired) {active.delete(userId);recent.set(userId,Date.now());}
     }

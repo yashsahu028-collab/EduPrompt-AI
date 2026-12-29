@@ -73,11 +73,16 @@ export default function VideoLearning() {
           </div></>:<Field label="MP4 or WebM (up to 3 MB and 60 seconds)">
             <input type="file" accept="video/mp4,video/webm" required onChange={e=>setFile(e.target.files?.[0]??null)} disabled={busy}/>
           </Field>}
-          <p className="video-hint">{kind==='youtube'?'Choose a start and chapter length within the video (up to the first two hours). Gemini receives the link and requested window; each chapter uses a separate AI request.':'Choose a short educational clip from your device.'} Only submit media you are authorized to share with Gemini. Study packs are held in this page only, not saved to your account.</p>
+          <p className="video-hint">{kind==='youtube'?'Choose a start and chapter length within the video (up to the first two hours). Gemini receives the link and requested window; each chapter uses an AI request (one retry may occur on a temporary 503 error).':'Choose a short educational clip from your device.'} Only submit media you are authorized to share with Gemini. Study packs are held in this page only, not saved to your account.</p>
           <Button type="submit" disabled={busy||(kind==='youtube'?!url.trim():!file)}><Sparkles size={17}/>{busy?'Analyzing video…':'Generate study pack'}</Button>
         </form>
         {busy&&<p role="status" className="video-hint">Video analysis may take up to a minute.</p>}
-        {error&&<div role="alert"><Notice>{error}</Notice></div>}
+        {error&&<div role="alert"><Notice>{error}</Notice>
+          {kind==='youtube'&&seconds>30&&/UPSTREAM_TEMPORARY|timed out/i.test(error)&&
+            <Button type="button" variant="secondary" disabled={busy} onClick={()=>{setSeconds(30);setError('');}}>
+              Use a 30-second chapter
+            </Button>}
+        </div>}
       </Card>
       {kind==='youtube'&&chapters.length>0&&<Card className="video-chapter-card">
         <div className="video-chapter-heading"><h3>Session chapters</h3><span>{chapters.length} generated</span></div>
