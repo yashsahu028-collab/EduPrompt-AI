@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { canonicalYoutube, validateRequest, generationRequest, validateResult, createHandler, localEnabled, MODEL, MAX_BYTES } from '../../supabase/functions/video-learning/core.mjs';
+const config={enabled:'true',stageRef:'local-eduprompt',supabaseUrl:'http://kong:8000',anonKey:'test-anon',geminiKey:'test-secret'};
+const url='https://www.youtube.com/watch?v=abcdefghijk';
+const input={kind:'youtube',url};
+const raw={usable:true,summary:'A stack follows LIFO.',notes:[{second:5,text:'Stack introduction'},{second:2,text:'Data structures'}],quiz:[{question:'Which order?',options:['LIFO','FIFO','Random','None'],answerIndex:0,explanation:'The last item is removed first.'}]};
+const request=(body=input,headers={},method='POST')=>new Request('http://localhost/video-learning',{method,headers:{'Content-Type':'application/json',origin:'http://127.0.0.1:5173',Authorization:'Bearer test',...headers},...(method==='POST'?{body:JSON.stringify(body)}:{})});
+const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}});
+const upstream=(data=raw)=>json({candidates:[{finishReason:'STOP',content:{parts:[{thought:true,text:'private'},{text:JSON.stringify(data)}]}}]});
+const mp4=btoa('\x00\x00\x00\x10ftypmp42');
+const webm=btoa('\x1a\x45\xdf\xa3\x00\x00\x00\x00\x00\x00\x00\x00');
+test('preview gate fails closed for every hosted project and missing configuration',()=>{
+  assert.equal(localEnabled(config),true);
+  for(const c of [{...config,enabled:'false'},{...config,stageRef:'abcdefghijklmnopqrst'},{...config,supabaseUrl:'https://uywwyycftsklxmncognu.supabase.co'},{...config,geminiKey:''}])assert.equal(localEnabled(c),false);
+});
+test('canonicalizes only actual YouTube HTTPS watch, short and shortened URLs',()=>{
+  for(const link of [url,url+'&t=4s','https://youtu.be/abcdefghijk?si=something','https://m.youtube.com/shorts/abcdefghijk'])assert.equal(canonicalYoutube(link),url);
+  for(const link of ['http://youtu.be/abcdefghijk','https://youtube.com.evil.com/watch?v=abcdefghijk','https://user@youtube.com/watch?v=abcdefghijk','https://youtube.com:88/watch?v=abcdefghijk','https://127.0.0.1/watch?v=abcdefghijk','https://youtube.com/watch?v=abcdefghijk&v=zzzzzzzzzzz','https://youtube.com/playlist?list=abcdefghijk','https://youtu.be/abcdefghijk/next'])assert.throws(()=>canonicalYoutube(link));
+});
+test('upload accepts MP4/WebM signatures and rejects mismatches, invalid encoding, oversized length and seconds',()=>{
+  const file={kind:'file',mimeType:'video/mp4',base64:mp4,seconds:12};
+  assert.equal(validateRequest(file).base64,mp4);
+  assert.equal(validateRequest({...file,mimeType:'video/webm',base64:webm}).base64,webm);
+  for(const v of [{...file,mimeType:'video/webm'},{...file,base64:'not-base64!!!'},{...file,seconds:61},{...file,seconds:0},{...file,base64:'A'.repeat(Math.ceil(MAX_BYTES/3)*4+4)}])assert.throws(()=>validateRequest(v));
+});
+test('provider request uses canonical media, fixed bounded clip and JSON output, not user instructions',()=>{
+  const body=generationRequest(validateRequest({...input,url:url+'&t=99'}));
+  assert.deepEqual(body.contents[0].parts[0],{fileData:{fileUri:url},videoMetadata:{startOffset:'0s',endOffset:'60s'}});
+  assert.match(body.systemInstruction.parts[0].text,/untrusted study data/);
+  assert.equal(body.generationConfig.responseMimeType,'application/json');
+  assert.deepEqual(generationRequest(validateRequest({kind:'file',mimeType:'video/mp4',base64:mp4,seconds:12})).contents[0].parts[0],{inlineData:{mimeType:'video/mp4',data:mp4},videoMetadata:{startOffset:'0s',endOffset:'12s'}});
+});
+test('result validates bounded notes, quiz answer indices, distinct options and explicit abstention',()=>{
+  assert.deepEqual(validateResult(raw,60).notes.map(n=>n.second),[2,5]);
+  assert.equal(validateResult({usable:false,summary:'',notes:[],quiz:[]},60).status,'insufficient_content');
+  for(const v of [{...raw,notes:[{second:61,text:'Invalid'},raw.notes[0]]},{...raw,quiz:[{...raw.quiz[0],answerIndex:5}]},{...raw,quiz:[{...raw.quiz[0],options:['a','a','a','a']}]},{...raw,summary:''},{usable:false,summary:'made up',notes:[],quiz:[]}])assert.throws(()=>validateResult(v,60));
+});
+test('disabled or disallowed origin never calls auth/Gemini',async()=>{
+  const noFetch=()=>{throw new Error('no network allowed');};
+  assert.equal((await createHandler({...config,enabled:'false'},noFetch)(request())).status,404);
+  assert.equal((await createHandler(config,noFetch)(request(input,{origin:'https://eduprompt-ai-9mrm.onrender.com'}))).status,403);
+});
+test('preflight local only; missing bearer and invalid auth do not call Gemini',async()=>{
+  let calls=0;
+  const handler=createHandler(config,async target=>{calls++; assert.match(target,/auth\/v1\/user$/);return json({},401);});
+  assert.equal((await handler(request(input,{},'OPTIONS'))).status,204);
+  assert.equal((await handler(request(input,{Authorization:''}))).status,401);
+  assert.equal(calls,0);
+  assert.equal((await handler(request())).status,401);
+  assert.equal(calls,1);
+});
+test('authenticated invalid input never calls provider, and oversized body rejected',async()=>{
+  const handler=createHandler(config,async target=>{assert.match(target,/auth\/v1\/user$/);return json({id:'student'});});
+  assert.equal((await handler(request({kind:'youtube',url:'https://evil.com'}))).status,400);
+  assert.equal((await handler(request(input,{'content-length':String(8*1024*1024)}))).status,413);
+});
+test('authenticated video analysis uses only local auth and fixed Gemini endpoint; cooldown enforced',async()=>{
+  let calls=0;
+  const handler=createHandler(config,async(target,init)=>{
+    calls++;
+    if(target.endsWith('/user')){assert.equal(init.headers.Authorization,'Bearer test');return json({id:'student'});}
+    assert.equal(target,'https://generativelanguage.googleapis.com/v1beta/models/'+MODEL+':generateContent');
+    assert.equal(init.headers['x-goog-api-key'],config.geminiKey);
+    const body=JSON.parse(init.body); assert.equal(body.contents[0].parts[0].fileData.fileUri,url);
+    return upstream();
+  });
+  const res=await handler(request());assert.equal(res.status,200);assert.equal((await res.json()).status,'ready');
+  assert.equal((await handler(request())).status,429);assert.equal(calls,3);
+});
+test('provider quota/error and malformed responses are sanitized, no raw upstream body leaked',async()=>{
+  for(const [failure,expected] of [[json({error:'SECRET'},429),429],[json({error:'SECRET'},403),502],[upstream({...raw,quiz:[]}),502],[json({candidates:[{finishReason:'MAX_TOKENS'}]}),502]]) {
+    const handler=createHandler(config,async target=>target.endsWith('/user')?json({id:'student'}):failure);
+    const res=await handler(request());assert.equal(res.status,expected);assert.doesNotMatch(await res.text(),/SECRET|test-secret/);
+  }
+});

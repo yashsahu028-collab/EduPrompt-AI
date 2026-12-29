@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 
 import { AppLayout } from './components/Layout';
@@ -9,6 +9,7 @@ import Auth from './pages/Auth';
 import Dashboard from './pages/Dashboard';
 import Documents from './pages/Documents';
 import Chat from './pages/Chat';
+import { videoPreviewEnabled } from './lib/videoLearning';
 
 import {
   Summarizer,
@@ -25,6 +26,8 @@ import {
   ProtectedRoute,
   PublicOnlyRoute,
 } from './pages/RouteGuards';
+
+const VideoLearning = lazy(() => import('./pages/VideoLearning'));
 
 // Applies the saved appearance as soon as the app starts.
 // The Settings page uses the same "eduprompt-theme" localStorage key.
@@ -84,6 +87,7 @@ export default function App() {
               <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/documents" element={<Documents />} />
               <Route path="/chat" element={<Chat />} />
+              {videoPreviewEnabled && <Route path="/video-learning" element={<Suspense fallback={<p>Loading video learning…</p>}><VideoLearning /></Suspense>} />}
               <Route path="/summarizer" element={<Summarizer />} />
               <Route path="/quiz-generator" element={<QuizGenerator />} />
               <Route path="/quiz" element={<Quiz />} />

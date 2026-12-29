@@ -17,8 +17,13 @@ import {
   UserRound,
 } from 'lucide-react'
 import * as Icons from 'lucide-react'
-import { navItems } from '../data'
+import { navItems as baseNavItems } from '../data'
+import { videoPreviewEnabled } from '../lib/videoLearning'
 import { supabase } from '../lib/supabase'
+
+const navItems = videoPreviewEnabled ? [
+  ...baseNavItems.slice(0,3), { label:'Video Learning', path:'/video-learning', icon:'Video' }, ...baseNavItems.slice(3)
+] : baseNavItems
 
 type ProfileMenuUser = {
   name: string
