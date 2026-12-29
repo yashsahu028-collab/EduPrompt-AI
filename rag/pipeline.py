@@ -184,6 +184,10 @@ def local_search(rows: list[dict], vector: list[float], count: int = 5) -> list[
 
 
 def staging_url(project_ref: str, url: str) -> str:
+    if project_ref == "local-eduprompt":
+        if url != "http://127.0.0.1:54321":
+            raise PipelineError("Local preview must use the exact loopback API URL.")
+        return url
     if not re.fullmatch(r"[a-z0-9]{20}", project_ref) or project_ref == PRODUCTION_REF:
         raise PipelineError("Set a separate staging project ref; production is forbidden.")
     expected = f"https://{project_ref}.supabase.co"

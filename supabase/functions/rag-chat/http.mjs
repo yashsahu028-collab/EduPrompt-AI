@@ -47,6 +47,9 @@ export function geminiProvider(apiKey, fetcher=fetch) {
 
 /** Staging only: requires an explicitly matching non-production project ref. */
 export function stagingEnabled(config) {
+  // Local Supabase Edge Runtime uses the internal Docker gateway, never a hosted project.
+  if (config.stageRef === 'local-eduprompt') return config.enabled === 'true' &&
+    config.supabaseUrl === 'http://kong:8000' && Boolean(config.anonKey && config.geminiKey);
   return config.enabled === 'true' && /^[a-z0-9]{20}$/.test(config.stageRef || '') &&
     config.stageRef !== PRODUCTION_REF &&
     config.supabaseUrl === `https://${config.stageRef}.supabase.co` &&

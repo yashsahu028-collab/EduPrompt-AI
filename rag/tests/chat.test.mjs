@@ -171,3 +171,16 @@ test('frontend memory does not cross documents, general mode, or old unscoped re
   assert.match(legacyMemoryPrompt('Example?',scopedMemory(history,docId)),/Stack/);
   assert.doesNotMatch(legacyMemoryPrompt('Example?',scopedMemory(history,docId)),/secret other PDF/);
 });
+
+test('local preview is opt-in and cannot target production or arbitrary hosts',()=>{
+  const cfg={...stage,stageRef:'local-eduprompt',supabaseUrl:'http://kong:8000'};
+  assert.equal(stagingEnabled(cfg),true);
+  assert.equal(isRagPreviewEnabled('true','local-eduprompt','http://127.0.0.1:54321'),true);
+  for (const url of ['https://uywwyycftsklxmncognu.supabase.co','https://example.com','http://127.0.0.1:54321','http://kong:8001']) {
+    assert.equal(stagingEnabled({...cfg,supabaseUrl:url}),false);
+    if (url !== 'http://127.0.0.1:54321') assert.equal(isRagPreviewEnabled('true','local-eduprompt',url),false);
+  }
+  assert.equal(stagingEnabled({...cfg,enabled:'false'}),false);
+  assert.equal(stagingEnabled({...cfg,geminiKey:''}),false);
+  assert.equal(isRagPreviewEnabled('false','local-eduprompt','http://127.0.0.1:54321'),false);
+});

@@ -24,6 +24,12 @@ def vector(index=0):
 
 
 class TestPipeline(unittest.TestCase):
+    def test_local_preview_url_is_explicit_and_loopback_only(self):
+        self.assertEqual(p.staging_url("local-eduprompt", "http://127.0.0.1:54321"), "http://127.0.0.1:54321")
+        for url in ("https://uywwyycftsklxmncognu.supabase.co", "http://localhost:54321", "http://127.0.0.1:8000", URL):
+            with self.assertRaises(p.PipelineError):
+                p.staging_url("local-eduprompt", url)
+
     def test_page_aware_chunks(self):
         chunks = p.chunk_pages(["alpha " * 400, "", "beta " * 250])
         self.assertEqual([c.chunk_index for c in chunks], list(range(len(chunks))))

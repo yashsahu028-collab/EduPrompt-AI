@@ -13,3 +13,11 @@ dist/
 # System and editor files
 .DS_Store
 .vscode/
+
+# Isolated local Supabase CLI state and generated preview-only files
+supabase/.temp/
+supabase/.branches/
+supabase/migrations/*_local_rag_preview.sql
+supabase/functions/gemini-ai/
+rag/.venv/
+__pycache__/

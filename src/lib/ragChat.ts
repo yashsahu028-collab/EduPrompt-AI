@@ -33,6 +33,7 @@ function record(value: unknown): Record<string, unknown> | null {
 }
 
 export function isRagPreviewEnabled(flag: unknown, stageRef: unknown, url: unknown): boolean {
+  if (flag === 'true' && stageRef === 'local-eduprompt') return url === 'http://127.0.0.1:54321';
   return flag === 'true' && typeof stageRef === 'string' && /^[a-z0-9]{20}$/.test(stageRef)
     && stageRef !== PRODUCTION_REF && url === `https://${stageRef}.supabase.co`;
 }
