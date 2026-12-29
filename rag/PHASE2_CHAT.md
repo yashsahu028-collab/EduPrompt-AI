@@ -115,3 +115,35 @@ Enable pgvector in the extensions schema and match the existing column types.
   pages 1, 2, 7, 5, 9, consistent with the preceding Phase 1 retrieval.
 - Actual Gemini generation, staging RPC/SQL execution, browser and full
   integration/latency tests: pending. No live changes made.
+
+## Phase 2.2 browser-test refinement
+
+A local browser test produced valid page citations and an on-topic follow-up,
+but falsely abstained on a comparison whose source is in the PDF. The
+updated Edge Function uses the following safeguards:
+
+- The question embedding uses conversational context only for referential
+  follow-ups, not every standalone question.
+- In parallel with vector search, a bounded keyword lookup uses the caller's
+  JWT, document ID, user ID and embedding model, selecting at most 30
+  matching chunk records from the existing RLS-protected table.
+  Server-generated terms only are allowed in the filter. Matching variants
+  such as nonlinear/non-linear are normalized for lexical scoring.
+- The merge retains semantic matches and high-coverage keyword evidence,
+  deduplicating to at most five chunks supplied to Gemini. No database
+  migration or new credentials are required.
+- Passage whitespace is normalized for exact-quote verification. A claimed
+  answer that fails that verification gets one constrained generation retry;
+  explicit insufficient-evidence answers are not retried or silently answered
+  from general knowledge. Every final cited quote still passes exact
+  validation and page identifiers come from retrieved metadata.
+- Response metrics now include keyword candidate count and generation
+  attempts. This is not a measured latency improvement; real browser
+  regression and timings remain to be verified.
+
+Offline regression against the private 26-page DSA pilot: reusing the earlier
+question's vector as a worst-case drift fixture retrieves pages 1, 2, 7, 5, 9
+with vector-only search, versus pages 1, 2, 3, 4, 7 with hybrid search. All
+pages containing the comparison (2–4) are included; this is not a new live
+Gemini embedding or answer test. 21 automated chat tests passed. Re-test in
+the existing local preview before deployment; no production changes.

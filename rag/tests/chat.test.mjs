@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { normalizeVector, sanitizeMemory, retrievalQuestion, validateSources,
-  generationRequest, groundedAnswer, createHandler, ABSTENTION } from '../../supabase/functions/rag-chat/core.mjs';
+  generationRequest, groundedAnswer, createHandler, ABSTENTION, lexicalTerms, combineSources, keywordPatterns } from '../../supabase/functions/rag-chat/core.mjs';
 import { stagingEnabled, geminiProvider, createDependencies } from '../../supabase/functions/rag-chat/http.mjs';
 import { isRagPreviewEnabled, parseRagReply, restoreMessages, scopedMemory, legacyMemoryPrompt } from '../../src/lib/ragChat.ts';
 
@@ -128,6 +128,7 @@ test('HTTP adapter sends 768 dimensions, server-only API key, structured generat
     requests.push({url,init});
     const json = url.endsWith('/auth/v1/user')?{id:'u'}:url.endsWith('rag_chat_document_v2')?
       [{document_id:docId,file_name:doc.fileName,mime_type:doc.mimeType,indexed:true}]:url.endsWith('rag_chat_retrieve_v2')?rows:
+      url.includes('/rest/v1/document_chunks?')?[{...rows[0],user_id:'u'}]:
       url.endsWith(':embedContent')?{embedding:{values:vec}}:{candidates:[{finishReason:'STOP',content:{parts:[{text:JSON.stringify(good)}]}}]};
     return Response.json(json);
   };
@@ -135,13 +136,20 @@ test('HTTP adapter sends 768 dimensions, server-only API key, structured generat
   assert.equal((await response.json()).status,'answered');
   const google=requests.filter(r=>r.url.includes('googleapis'));
   const db=requests.filter(r=>r.url.includes('supabase.co'));
-  assert.equal(google.length,2);assert.equal(db.length,3);
+  assert.equal(google.length,2);assert.equal(db.length,4);
   assert.match(google[0].url,/gemini-embedding-2:embedContent$/);
   assert.equal(JSON.parse(google[0].init.body).outputDimensionality,768);
   assert.match(google[1].url,/gemini-3.5-flash-lite:generateContent$/);
   assert.ok(google.every(r=>r.init.headers['x-goog-api-key']==='test-gemini' && !r.url.includes('test-gemini')));
   assert.ok(db.every(r=>r.init.headers.Authorization==='Bearer student' && r.init.headers.apikey==='test-anon'));
-  const rpc=JSON.parse(db[2].init.body);
+  const keyword=db.find(r=>r.url.includes('/rest/v1/document_chunks?'));
+  const params=new URL(keyword.url).searchParams;
+  assert.equal(params.get('user_id'),'eq.u');
+  assert.equal(params.get('document_id'),'eq.'+docId);
+  assert.equal(params.get('embedding_model'),'eq.gemini-embedding-2');
+  assert.equal(params.get('limit'),'30');
+  assert.equal(params.get('or'),'(content.ilike.*stack*)');
+  const rpc=JSON.parse(db.find(r=>r.url.endsWith('rag_chat_retrieve_v2')).init.body);
   assert.equal(JSON.parse(rpc.p_query).length,768);assert.equal(rpc.p_limit,5);
 });
 test('Gemini adapter rejects blocked responses, ignores thought text and fails closed on malformed JSON',async()=>{
@@ -183,4 +191,52 @@ test('local preview is opt-in and cannot target production or arbitrary hosts',(
   assert.equal(stagingEnabled({...cfg,enabled:'false'}),false);
   assert.equal(stagingEnabled({...cfg,geminiKey:''}),false);
   assert.equal(isRagPreviewEnabled('false','local-eduprompt','http://127.0.0.1:54321'),false);
+});
+
+test('explicit new questions do not inherit irrelevant previous topics',()=>{
+  const history=[{role:'user',content:'What is a stack?'},{role:'assistant',content:'prior answer'}];
+  const question='Explain linear and nonlinear data structures.';
+  assert.doesNotMatch(retrievalQuestion(question,history),/stack/);
+  assert.deepEqual(lexicalTerms(question,history),['linear','nonlinear']);
+  assert.deepEqual(keywordPatterns(['linear','nonlinear']),['linear','nonlinear','non-linear','non linear']);
+  assert.match(retrievalQuestion('Give me an example of it.',history),/stack/);
+  assert.deepEqual(lexicalTerms('Give me an example of it.',history),['stack']);
+  assert.deepEqual(keywordPatterns(['valid','a,b','x)or','%evil','a*']),['valid']);
+});
+test('hybrid retrieval retains semantic anchor and covers both comparison topics',()=>{
+  const semantic=[0,1,5,6,7].map((i)=>({...rows[0],chunk_index:i,page_number:i+1,content:'A general passage about organization.'}));
+  const keyword=[
+    {...rows[0],user_id:'u',chunk_index:1,page_number:2,content:'Linear data structures arrange elements sequentially.'},
+    {...rows[0],user_id:'u',chunk_index:2,page_number:3,content:'A non-linear data structure organizes elements hierarchically.'},
+    {...rows[0],user_id:'u',chunk_index:3,page_number:4,content:'Linear and non-linear data structures differ in arrangement.'},
+  ];
+  const sources=combineSources(semantic,keyword,docId,'u',['linear','nonlinear']);
+  assert.equal(sources.length,5);
+  assert.equal(sources[0].chunkIndex,0);
+  for(const page of [2,3,4]) assert.ok(sources.some(s=>s.page===page));
+  assert.equal(new Set(sources.map(s=>s.chunkIndex)).size,sources.length);
+  assert.throws(()=>combineSources(semantic,[{...keyword[0],user_id:'other'}],docId,'u',['linear']));
+  assert.throws(()=>combineSources(semantic,[{...keyword[0],document_id:otherId}],docId,'u',['linear']));
+});
+test('keyword search only runs after document ownership validation',async()=>{
+  let called=0;
+  const attempt=setup({getDocument:async()=>null,keywordSearch:async()=>{called++;return []}});
+  assert.equal((await attempt.post()).status,404);assert.equal(called,0);
+});
+test('citation validator retries invalid claimed evidence once, never returns unverified claims',async()=>{
+  let n=0;
+  const bad={answerable:true,claims:[{text:'Unsupported',evidence:[{sourceId:'S9',quote:passage}]}]};
+  const attempt=setup({generate:async body=>{n++; if(n===2) assert.match(body.systemInstruction.parts[0].text,/previous response failed/);return n===1?bad:good}});
+  const reply=await (await attempt.post()).json();
+  assert.equal(reply.status,'answered');assert.equal(reply.metrics.generationAttempts,2);
+  const stillBad=setup({generate:async()=>bad});
+  assert.equal((await (await stillBad.post()).json()).status,'insufficient_context');
+  const abstain=setup({generate:async()=>({answerable:false,claims:[]})});
+  assert.equal((await (await abstain.post()).json()).metrics.generationAttempts,1);
+});
+test('generation receives normalized whitespace without altering exact quote content',()=>{
+  const src=validateSources([{...rows[0],content:'A stack is a linear\n   data structure that follows last in, first out.'}],docId);
+  const body=generationRequest('What is stack?',[],src);
+  assert.equal(JSON.parse(body.contents[0].parts[0].text).sources[0].passage,passage);
+  assert.equal(groundedAnswer(good,src,doc).status,'answered');
 });

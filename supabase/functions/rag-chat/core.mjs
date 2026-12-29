@@ -48,33 +48,95 @@ export function parseRequest(value) {
     history: sanitizeMemory(value.history) };
 }
 
-export function retrievalQuestion(question, history) {
-  // User turns resolve follow-ups, but previous AI text is never search evidence.
-  // Preserve the current question, and bound additional context.
-  const prior = sanitizeMemory(history).filter(m => m.role === 'user').slice(-2)
+// Resolve references only when the current question actually needs previous turns.
+export function isFollowup(question) {
+  return /\b(?:it|its|them|their|that|this|these|those|previous|above|same|earlier)\b/i.test(question) ||
+    /^(?:give|show|provide)(?: me)? (?:an? |some |more )?(?:examples?|details?)(?:[.!? ]*)$/i.test(question.trim()) ||
+    /^(?:why|how|explain more|what else)[.!? ]*$/i.test(question.trim());
+}
+function priorQuestions(history) {
+  return sanitizeMemory(history).filter(m => m.role === 'user').slice(-2)
     .map(m => m.content.slice(0, 320)).join('\n');
+}
+export function retrievalQuestion(question, history) {
+  // Standalone questions must not be diluted by unrelated previous questions.
+  const prior = isFollowup(question) ? priorQuestions(history) : '';
   return prior ? `task: question answering | query: ${question}\nEarlier questions (context only):\n${prior}`
     : `task: question answering | query: ${question}`;
 }
 
+const STOP_WORDS = new Set('what which when where who why how is are was were be been being do does did can could should would will have has had a an the of to for and or in on at by with from as about into than between explain describe define definition compare difference differences give show provide example examples please tell me more detail details information question answer it its them their that this these those previous above same earlier page pages pdf document study notes'.split(' '));
+const GENERIC_WORDS = new Set(['data','structure','type','types','concept','topic']);
+const normalizeWord = word => word.length > 4 && /s$/.test(word) && !/(?:ss|is|us)$/.test(word) ? word.slice(0,-1) : word;
+function words(text) {
+  return text.toLowerCase().replace(/\bnon[\s\-–—]+(?=[a-z])/g,'non').match(/[a-z0-9]+/g)?.map(normalizeWord) ?? [];
+}
+export function lexicalTerms(question, history=[]) {
+  const context = isFollowup(question) ? priorQuestions(history) : '';
+  const candidates = [...new Set(words(question+' '+context).filter(w=>w.length>=3 && w.length<=28 && !STOP_WORDS.has(w)))];
+  const specific = candidates.filter(w=>!GENERIC_WORDS.has(w));
+  return (specific.length ? specific : candidates).slice(0,6);
+}
+export function keywordPatterns(terms) {
+  // Only normalized, server-generated ASCII words enter PostgREST filter syntax.
+  // "nonlinear" also matches the hyphenated and separated spellings in PDFs.
+  return [...new Set(terms.filter(w=>/^[a-z0-9]{3,28}$/.test(w)).flatMap(w=>
+    w.startsWith('non') && w.length>5 ? [w,w.slice(0,3)+'-'+w.slice(3),w.slice(0,3)+' '+w.slice(3)] : [w]))].slice(0,12);
+}
+
+function validateRow(row, documentId) {
+  if (!row || row.document_id !== documentId || !Number.isInteger(row.page_number) || row.page_number < 1 ||
+      row.page_number > 150 || !Number.isInteger(row.chunk_index) || row.chunk_index < 0 ||
+      row.chunk_index > 299 || typeof row.content !== 'string' ||
+      row.content.trim().length === 0 || row.content.length > 2000) {
+    throw new RequestError(502, 'Invalid document evidence returned by retrieval.');
+  }
+}
 export function validateSources(rows, documentId) {
   if (!Array.isArray(rows)) throw new RequestError(502, 'Invalid retrieval response.');
   const seen = new Set();
   const result = [];
   for (const row of rows.slice(0, TOP_K)) {
-    if (!row || row.document_id !== documentId || !Number.isInteger(row.page_number) || row.page_number < 1 ||
-        row.page_number > 150 || !Number.isInteger(row.chunk_index) || row.chunk_index < 0 ||
-        row.chunk_index > 299 || seen.has(row.chunk_index) || typeof row.content !== 'string' ||
-        row.content.trim().length === 0 || row.content.length > 2000 ||
-        typeof row.similarity !== 'number' || !Number.isFinite(row.similarity) ||
-        Math.abs(row.similarity) > 1.0001) {
-      throw new RequestError(502, 'Invalid document evidence returned by retrieval.');
-    }
+    validateRow(row, documentId);
+    if (seen.has(row.chunk_index) || typeof row.similarity !== 'number' || !Number.isFinite(row.similarity) ||
+        Math.abs(row.similarity) > 1.0001) throw new RequestError(502, 'Invalid document evidence returned by retrieval.');
     seen.add(row.chunk_index);
     result.push({ id: `S${result.length + 1}`, page: row.page_number, chunkIndex: row.chunk_index,
       content: row.content, similarity: row.similarity });
   }
   return result;
+}
+
+export const MAX_KEYWORD_CANDIDATES = 30;
+/** Reserve room for exact terminology without sacrificing semantic recall. */
+export function combineSources(vectorRows, keywordRows, documentId, userId, terms) {
+  const semantic = validateSources(vectorRows, documentId);
+  if (!Array.isArray(keywordRows) || keywordRows.length > MAX_KEYWORD_CANDIDATES) {
+    throw new RequestError(502,'Invalid keyword retrieval response.');
+  }
+  const seenKeywords = new Set();
+  const lexical = [];
+  for (const row of keywordRows) {
+    validateRow(row,documentId);
+    if (row.user_id !== userId || seenKeywords.has(row.chunk_index)) throw new RequestError(502,'Invalid keyword evidence returned by retrieval.');
+    seenKeywords.add(row.chunk_index);
+    const tokens = new Set(words(row.content));
+    const score = terms.reduce((n,w)=>n+(tokens.has(w)?1:0),0);
+    if (score>0) lexical.push({page:row.page_number,chunkIndex:row.chunk_index,content:row.content,similarity:null,score});
+  }
+  lexical.sort((a,b)=>b.score-a.score || a.chunkIndex-b.chunkIndex);
+  const result = [], seen = new Set();
+  const add = source => { if (!seen.has(source.chunkIndex) && result.length<TOP_K) {
+    seen.add(source.chunkIndex); result.push(source);
+  }};
+  // Preserve a semantic anchor; give comparisons with several explicit terms
+  // more keyword coverage than broad single-term questions.
+  const semanticSlots = terms.length>=2 ? 2 : 3;
+  semantic.slice(0,semanticSlots).forEach(add);
+  lexical.slice(0,TOP_K-semanticSlots).forEach(add);
+  semantic.forEach(add);
+  lexical.forEach(add);
+  return result.map((s,i)=>({id:`S${i+1}`,page:s.page,chunkIndex:s.chunkIndex,content:s.content,similarity:s.similarity}));
 }
 
 export const responseSchema = {
@@ -94,7 +156,7 @@ export const responseSchema = {
   }
 };
 
-export function generationRequest(question, history, sources) {
+export function generationRequest(question, history, sources, repair=false) {
   return {
     systemInstruction: { parts: [{ text: [
       'You are EduPrompt AI, a study tutor answering from the selected PDF evidence only.',
@@ -105,10 +167,13 @@ export function generationRequest(question, history, sources) {
       'Otherwise return concise claims (1–6), each with 1–2 supporting evidence items.',
       'Each evidence item must use a provided sourceId and an exact contiguous quote of 12–280 characters from that source.',
       'Each claim must be directly supported by its quoted evidence. Do not include page numbers, citation markers, markdown links, or source labels in the claim text.',
+      'If the student asks which page contains information, identify the information with a supported claim; the server will append the actual page number.',
+      'For comparisons, answer each supported part separately rather than abandoning all available evidence. Be explicit if part of the question cannot be supported.',
+      ...(repair ? ['A previous response failed exact evidence validation. Re-read the supplied passages and provide fewer, shorter claims with short verbatim quotes. If evidence is genuinely absent, abstain.'] : []),
       'Use the requested language when possible. Return only the required JSON.'
     ].join('\n') }] },
     contents: [{ role: 'user', parts: [{ text: JSON.stringify({
-      question, history: sanitizeMemory(history), sources: sources.map(s => ({ sourceId: s.id, passage: s.content }))
+      question, history: sanitizeMemory(history), sources: sources.map(s => ({ sourceId: s.id, passage: normalizeSpace(s.content) }))
     }) }] }],
     generationConfig: { temperature: 0.15, maxOutputTokens: 2400,
       responseMimeType: 'application/json', responseSchema }
@@ -197,14 +262,34 @@ export function createHandler(deps) {
       // Fallback is allowed only after the server validates ownership and finds no compatible index.
       if (!doc.indexed) return json({ mode: 'fallback_required', reason: 'not_indexed' });
       const retrievalStart = performance.now();
-      const embedding = normalizeVector(await deps.embed(retrievalQuestion(input.question, input.history)));
-      const sources = validateSources(await deps.retrieve(token, doc.id, embedding, TOP_K), doc.id);
-      const retrievalMs = Math.round(performance.now() - retrievalStart);
-      const result = sources.length
-        ? groundedAnswer(await deps.generate(generationRequest(input.question, input.history, sources)), sources, doc)
-        : groundedAnswer({ answerable: false, claims: [] }, [], doc);
-      return json({ ...result, metrics: { retrievalMs, totalMs: Math.round(performance.now() - started),
-        retrievedChunks: sources.length } });
+      const terms = lexicalTerms(input.question,input.history);
+      // Keyword lookup is scoped by document and signed-in user. Run alongside
+      // the vector request, then retrieve no more than five passages for Gemini.
+      const [vectorRows, keywordRows] = await Promise.all([
+        (async()=> {
+          const embedding = normalizeVector(await deps.embed(retrievalQuestion(input.question,input.history)));
+          return deps.retrieve(token,doc.id,embedding,TOP_K);
+        })(),
+        deps.keywordSearch && terms.length ? deps.keywordSearch(token,doc.id,session.id,terms) : Promise.resolve([])
+      ]);
+      const sources = combineSources(vectorRows,keywordRows,doc.id,session.id,terms);
+      const retrievalMs = Math.round(performance.now()-retrievalStart);
+      let generationAttempts = 0;
+      let result = groundedAnswer({answerable:false,claims:[]},[],doc);
+      if (sources.length) {
+        const raw = await deps.generate(generationRequest(input.question,input.history,sources));
+        generationAttempts++;
+        result = groundedAnswer(raw,sources,doc);
+        // Only retry malformed/invalid evidence from a claimed answer. An
+        // explicit evidence-based abstention stays an abstention.
+        if (result.status==='insufficient_context' && raw?.answerable===true) {
+          const repaired = await deps.generate(generationRequest(input.question,input.history,sources,true));
+          generationAttempts++;
+          result = groundedAnswer(repaired,sources,doc);
+        }
+      }
+      return json({...result,metrics:{retrievalMs,totalMs:Math.round(performance.now()-started),
+        retrievedChunks:sources.length,keywordCandidates:keywordRows.length,generationAttempts}});
     } catch (err) {
       // Never return upstream bodies, user text, credentials or vectors in error messages.
       if (err instanceof RequestError) return json({ error: err.message }, err.status);

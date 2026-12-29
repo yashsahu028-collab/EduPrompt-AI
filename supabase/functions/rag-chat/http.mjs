@@ -1,4 +1,4 @@
-import { DIMENSIONS, EMBEDDING_MODEL, RequestError } from './core.mjs';
+import { DIMENSIONS, EMBEDDING_MODEL, RequestError, keywordPatterns, MAX_KEYWORD_CANDIDATES } from './core.mjs';
 
 const PRODUCTION_REF = 'uywwyycftsklxmncognu';
 const MODEL = 'gemini-3.5-flash-lite';
@@ -87,6 +87,20 @@ export function createDependencies(config, fetcher=fetch) {
     embed: provider.embed,
     async retrieve(token, id, embedding, limit) {
       return rpc('rag_chat_retrieve_v2', token, { p_document_id: id, p_query: JSON.stringify(embedding), p_limit: limit });
+    },
+    async keywordSearch(token,id,userId,terms) {
+      const patterns=keywordPatterns(terms);
+      if (!patterns.length) return [];
+      const params=new URLSearchParams({
+        select:'document_id,user_id,page_number,chunk_index,content',
+        document_id:'eq.'+id,
+        user_id:'eq.'+userId,
+        embedding_model:'eq.'+EMBEDDING_MODEL,
+        or:'('+patterns.map(pattern=>'content.ilike.*'+pattern+'*').join(',')+')',
+        order:'chunk_index.asc',limit:String(MAX_KEYWORD_CANDIDATES)
+      });
+      return fetchJson(supabaseUrl+'/rest/v1/document_chunks?'+params.toString(),
+        {headers:authHeaders(token)},fetcher,10_000);
     },
     generate: provider.generate,
   };
