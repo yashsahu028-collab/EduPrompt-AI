@@ -8,6 +8,7 @@ import {
   Flame,
   ListChecks,
   MessageCircle,
+  NotebookPen,
   Sparkles,
   Target,
   TrendingUp,
@@ -221,6 +222,8 @@ export default function Dashboard() {
     }
   }, [user])
 
+  const activityIcons = { Summary: FileText, Quiz: ListChecks, 'Study notes': NotebookPen, 'AI chat': MessageCircle }
+
   const formatDate = (value: string) =>
     new Date(value).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
 
@@ -308,12 +311,18 @@ export default function Dashboard() {
           </div>
           {loadingStats ? <div className="mini-empty">Loading your learning activity…</div> : recentActivity.length ? (
             <div className="dashboard-activity-list">
-              {recentActivity.map((item) => (
-                <div className="dashboard-activity-item" key={item.id}>
-                  <span className="activity-dot" />
-                  <div><b>{item.title}</b><small>{item.type} · {formatDate(item.created_at)}</small></div>
-                </div>
-              ))}
+              {recentActivity.map((item) => {
+                const Icon = activityIcons[item.type]
+                return (
+                  <div className="dashboard-activity-item" key={item.id}>
+                    <span className="activity-icon" aria-hidden="true"><Icon size={17} /></span>
+                    <div className="activity-copy">
+                      <b title={item.title}>{item.title}</b>
+                      <small>{item.type} · {formatDate(item.created_at)}</small>
+                    </div>
+                  </div>
+                )
+              })}
             </div>
           ) : (
             <div className="activity-empty">
@@ -332,22 +341,22 @@ export default function Dashboard() {
             <TrendingUp className="muted-icon" />
           </div>
           {loadingStats ? <div className="mini-empty">Loading weekly analytics…</div> : (
-            <div style={{ display: 'flex', alignItems: 'flex-end', gap: 12, height: 190, padding: '18px 8px 4px' }}>
+            <div className="weekly-chart" aria-label="Weekly study activity">
               {weeklyActivity.map((day) => {
                 const maxCount = Math.max(1, ...weeklyActivity.map((item) => item.count))
                 const barHeight = day.count === 0 ? 5 : Math.max(12, (day.count / maxCount) * 132)
                 const today = day.key === new Date().toDateString()
                 return (
-                  <div key={day.key} style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', height: '100%', gap: 8 }}>
-                    <strong style={{ fontSize: 12 }}>{day.count || ''}</strong>
-                    <div title={`${day.count} activities`} style={{ width: '100%', maxWidth: 34, height: `${barHeight}px`, borderRadius: '8px 8px 3px 3px', background: day.count ? 'linear-gradient(180deg, #8b7cf6, #6555d9)' : '#e8e7f0' }} />
-                    <span style={{ fontSize: 11, color: today ? '#6555d9' : '#85849a', fontWeight: today ? 700 : 500 }}>{day.label}</span>
+                  <div key={day.key} className="weekly-column" aria-label={`${day.label}: ${day.count} activities`}>
+                    <strong aria-hidden="true">{day.count || ''}</strong>
+                    <div className={`weekly-bar ${day.count ? 'has-activity' : ''}`} aria-hidden="true" title={`${day.count} activities`} style={{ height: `${barHeight}px` }} />
+                    <span className={`weekly-day ${today ? 'today' : ''}`}>{day.label}</span>
                   </div>
                 )
               })}
             </div>
           )}
-          <div style={{ fontSize: 12, color: '#85849a', marginTop: 8 }}>
+          <div className="chart-caption">
             Includes uploaded PDFs, summaries, quizzes, study notes and AI chat conversations.
           </div>
         </Card>
@@ -358,17 +367,17 @@ export default function Dashboard() {
             <Target className="muted-icon" />
           </div>
           {loadingStats ? <div className="mini-empty">Loading quiz performance…</div> : quizPerformance.length ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 18, paddingTop: 12 }}>
+            <div className="quiz-performance-list">
               {quizPerformance.map((quiz) => (
                 <div key={quiz.id}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, marginBottom: 7 }}>
-                    <b title={quiz.title} style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{quiz.title}</b>
-                    <strong style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{quiz.percentage}%</strong>
+                  <div className="performance-heading">
+                    <b title={quiz.title}>{quiz.title}</b>
+                    <strong>{quiz.percentage}%</strong>
                   </div>
-                  <div style={{ height: 9, borderRadius: 99, background: '#ecebf3', overflow: 'hidden' }}>
-                    <div style={{ width: `${Math.min(100, Math.max(0, quiz.percentage))}%`, height: '100%', borderRadius: 99, background: 'linear-gradient(90deg, #36b88a, #219b76)' }} />
+                  <div className="performance-track" role="progressbar" aria-label={quiz.title} aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100, Math.max(0, quiz.percentage))}>
+                    <i style={{ width: `${Math.min(100, Math.max(0, quiz.percentage))}%` }} />
                   </div>
-                  <small style={{ display: 'block', marginTop: 5, color: '#85849a', fontSize: 11 }}>{quiz.score} correct out of {quiz.total}</small>
+                  <small className="performance-count">{quiz.score} correct out of {quiz.total}</small>
                 </div>
               ))}
             </div>

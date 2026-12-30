@@ -101,7 +101,7 @@ export function DocumentRow({
       </div>
 
       <div className="file-info">
-        <b>{doc.name}</b>
+        <b title={doc.name}>{doc.name}</b>
         <span>
           {doc.size} <i>·</i> {doc.date}
         </span>

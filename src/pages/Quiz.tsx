@@ -194,41 +194,41 @@ export default function Quiz() {
       <style>{`
         .quiz-card.quiz-card-wide { max-width: 1120px; width: 100%; }
         .quiz-result-polished { display: block; text-align: left; min-height: 0; }
-        .quiz-result-header { display:flex; align-items:center; gap:24px; padding:10px 0 24px; border-bottom:1px solid #ececf4; }
-        .quiz-score-ring { width:116px; height:116px; flex:0 0 116px; border-radius:50%; display:grid; place-items:center; background:conic-gradient(#6d63e8 var(--score-angle), #eeedf7 0); position:relative; }
-        .quiz-score-ring:before { content:''; position:absolute; inset:9px; border-radius:50%; background:#fff; }
+        .quiz-result-header { display:flex; align-items:center; gap:24px; padding:10px 0 24px; border-bottom:1px solid var(--line); }
+        .quiz-score-ring { width:116px; height:116px; flex:0 0 116px; border-radius:50%; display:grid; place-items:center; background:conic-gradient(var(--chart-fill) var(--score-angle), var(--chart-track) 0); position:relative; }
+        .quiz-score-ring:before { content:''; position:absolute; inset:9px; border-radius:50%; background:var(--surface); }
         .quiz-score-ring-inner { position:relative; z-index:1; text-align:center; }
-        .quiz-score-ring-inner strong { display:block; font-size:27px; line-height:1.1; color:#25263f; }
-        .quiz-score-ring-inner span { font-size:11px; color:#85899f; }
-        .quiz-result-heading h2 { margin:0 0 6px; font-size:24px; color:#25263f; }
-        .quiz-result-heading p { margin:0; color:#7d8299; font-size:13px; }
+        .quiz-score-ring-inner strong { display:block; font-size:27px; line-height:1.1; color:var(--ink); }
+        .quiz-score-ring-inner span { font-size:11px; color:var(--muted); }
+        .quiz-result-heading h2 { margin:0 0 6px; font-size:24px; color:var(--ink); }
+        .quiz-result-heading p { margin:0; color:var(--muted); font-size:13px; }
         .quiz-result-stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px; margin:20px 0 26px; }
-        .quiz-result-stat { border:1px solid #ececf4; border-radius:13px; padding:15px 17px; background:#fcfcff; }
-        .quiz-result-stat span { display:block; color:#85899e; font-size:11px; margin-bottom:6px; }
-        .quiz-result-stat strong { display:block; color:#282941; font-size:20px; }
+        .quiz-result-stat { border:1px solid var(--line); border-radius:13px; padding:15px 17px; background:var(--surface-raised); }
+        .quiz-result-stat span { display:block; color:var(--muted); font-size:11px; margin-bottom:6px; }
+        .quiz-result-stat strong { display:block; color:var(--ink); font-size:20px; }
         .quiz-review-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; margin:8px 0 14px; }
-        .quiz-review-heading h3 { margin:0; font-size:17px; color:#292a43; }
-        .quiz-review-heading span { color:#888da2; font-size:11px; }
+        .quiz-review-heading h3 { margin:0; font-size:17px; color:var(--ink); }
+        .quiz-review-heading span { color:var(--muted); font-size:11px; }
         .quiz-review-list-polished { display:grid; gap:13px; }
-        .quiz-review-item-polished { border:1px solid #e9eaf2; border-radius:14px; padding:18px; background:#fff; }
-        .quiz-review-item-polished.is-correct { border-left:4px solid #2da779; }
-        .quiz-review-item-polished.is-wrong { border-left:4px solid #df6868; }
+        .quiz-review-item-polished { border:1px solid var(--line); border-radius:14px; padding:18px; background:var(--surface); }
+        .quiz-review-item-polished.is-correct { border-left:4px solid var(--success); }
+        .quiz-review-item-polished.is-wrong { border-left:4px solid var(--danger); }
         .quiz-review-item-top { display:flex; align-items:flex-start; justify-content:space-between; gap:14px; margin-bottom:12px; }
-        .quiz-review-item-top strong { color:#292a43; font-size:14px; line-height:1.6; }
+        .quiz-review-item-top strong { color:var(--ink); font-size:14px; line-height:1.6; }
         .quiz-review-status { display:inline-flex; align-items:center; gap:5px; flex:0 0 auto; border-radius:20px; padding:5px 9px; font-size:10px; font-weight:700; white-space:nowrap; }
-        .quiz-review-status.correct { color:#21845f; background:#eaf8f1; }
-        .quiz-review-status.wrong { color:#bd5050; background:#fff0f0; }
-        .quiz-review-answer { display:grid; gap:7px; color:#737991; font-size:12px; line-height:1.6; }
+        .quiz-review-status.correct { color:var(--success); background:var(--success-bg); }
+        .quiz-review-status.wrong { color:var(--danger); background:var(--danger-bg); }
+        .quiz-review-answer { display:grid; gap:7px; color:var(--muted); font-size:12px; line-height:1.6; }
         .quiz-review-answer p { margin:0; }
-        .quiz-review-answer b { color:#42455f; }
-        .quiz-explanation { margin-top:12px !important; padding:11px 13px; border-radius:9px; background:#f7f7fc; color:#646a83; }
-        .quiz-result-actions-polished { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:10px; margin-top:22px; padding-top:18px; border-top:1px solid #ececf4; }
+        .quiz-review-answer b { color:var(--ink); }
+        .quiz-explanation { margin-top:12px !important; padding:11px 13px; border-radius:9px; background:var(--surface-raised); color:var(--muted); }
+        .quiz-result-actions-polished { display:flex; justify-content:flex-end; flex-wrap:wrap; gap:10px; margin-top:22px; padding-top:18px; border-top:1px solid var(--line); }
         .quiz-library-list { display:grid; gap:12px; }
-        .quiz-library-item { display:flex; align-items:center; justify-content:space-between; gap:18px; padding:17px; border:1px solid #ececf4; border-radius:13px; }
-        .quiz-library-item strong { display:block; color:#292a43; font-size:14px; margin-bottom:7px; }
-        .quiz-library-meta { display:flex; flex-wrap:wrap; align-items:center; gap:9px; color:#858aa0; font-size:11px; }
+        .quiz-library-item { display:flex; align-items:center; justify-content:space-between; gap:18px; padding:17px; border:1px solid var(--line); border-radius:13px; }
+        .quiz-library-item strong { display:block; color:var(--ink); font-size:14px; margin-bottom:7px; }
+        .quiz-library-meta { display:flex; flex-wrap:wrap; align-items:center; gap:9px; color:var(--muted); font-size:11px; }
         .quiz-library-meta span { display:inline-flex; align-items:center; gap:5px; }
-        .quiz-library-score { display:block; margin-top:7px; color:#6d63d8; font-size:11px; }
+        .quiz-library-score { display:block; margin-top:7px; color:var(--blue); font-size:11px; }
         @media (max-width:650px) {
           .quiz-result-header { align-items:flex-start; flex-direction:column; gap:14px; }
           .quiz-result-stats { grid-template-columns:1fr; }
@@ -330,11 +330,11 @@ export default function Quiz() {
               <div className="quiz-result-stats">
                 <div className="quiz-result-stat">
                   <span>Correct answers</span>
-                  <strong style={{ color: '#21845f' }}>{score}</strong>
+                  <strong style={{ color: 'var(--success)' }}>{score}</strong>
                 </div>
                 <div className="quiz-result-stat">
                   <span>Incorrect answers</span>
-                  <strong style={{ color: '#c45b5b' }}>{missedCount}</strong>
+                  <strong style={{ color: 'var(--danger)' }}>{missedCount}</strong>
                 </div>
                 <div className="quiz-result-stat">
                   <span>Total questions</span>
