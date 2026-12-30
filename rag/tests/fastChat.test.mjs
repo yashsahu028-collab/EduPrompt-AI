@@ -248,3 +248,19 @@ test('502/503 get one shared provider retry before output, never 429 or database
     assert.equal(n,status===429?3:4);
   }
 });
+test('local Redis preflight requires Auth and never starts generation',async()=>{
+  const check={action:'cache-health'};
+  for(const [store,status,code] of [[undefined,503,'CACHE_DISABLED'],[{ping:async()=>false},503,'REDIS_UNREACHABLE'],[{ping:async()=>true},200,undefined]]){
+    const {post,calls}=setup({},{config:{...stage,store}});
+    const res=await post(check);
+    assert.equal(res.status,status);
+    const state=await res.json();
+    assert.equal(state.code,code);
+    if(status===200)assert.deepEqual(state,{ready:true,backend:'redis'});
+    assert.deepEqual(calls,['auth']);
+  }
+  let pinged=false;
+  const {post}=setup({authenticate:async()=>null},{config:{...stage,store:{ping:async()=>{pinged=true}}}});
+  assert.equal((await post(check)).status,401);
+  assert.equal(pinged,false);
+});

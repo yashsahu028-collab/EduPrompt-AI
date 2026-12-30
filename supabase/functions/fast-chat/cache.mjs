@@ -48,6 +48,7 @@ export function redisStore(client) {
     finally {clearTimeout(timer);}
   }
   return {
+    ping:()=>execute(async()=>await client.ping()==='PONG',()=>false),
     get backend(){return Date.now()<backoff?"memory-fallback":"redis";},
     get:k=>execute(()=>client.get(k),()=>fallback.get(k)),
     set:(k,v,t)=>execute(()=>client.set(k,v,{EX:t}),()=>fallback.set(k,v,t)),

@@ -12,7 +12,7 @@ DSA pilot, local accounts and Phase 4.2 dashboard already installed.
    functions. First use needs Docker image and npm registry access.
 2. In a separate terminal in the same directory, run
    `VITE_ENABLE_DASHBOARD_RPC=true VITE_ENABLE_FAST_CHAT=true node rag/local_frontend.mjs`.
-3. In a third terminal there, run `node rag/benchmark_fast_chat.mjs --cache`.
+3. In a third terminal, run `node rag/benchmark_fast_chat.mjs --check` first. This authenticates and pings Redis without Gemini. Once READY, run `node rag/benchmark_fast_chat.mjs --cache`.
    Six sequential requests with 11-second gaps can consume Gemini quota,
    including evidence repair and at most one extra 502/503 retry per request.
    No provider keys, chat text or identifiers should appear in benchmark output.

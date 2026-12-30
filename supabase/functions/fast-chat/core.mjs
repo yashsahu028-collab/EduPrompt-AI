@@ -71,6 +71,13 @@ export function createFastHandler(config, {fetcher=fetch, dependencyFactory=crea
     let input;
     try {
       const body=await readBody(req);
+      if(body?.action==='cache-health' && config.stageRef==='local-eduprompt') {
+        const deps=dependencyFactory(config,fetcher);
+        if(!(await deps.authenticate(token))?.id) return json({error:'Sign in first.'},401);
+        if(!config.store?.ping) return json({code:'CACHE_DISABLED'},503);
+        if(!await config.store.ping()) return json({code:'REDIS_UNREACHABLE'},503);
+        return json({ready:true,backend:'redis'},200);
+      }
       if(body?.documentId===null && typeof body.question==='string' && body.question.trim() && body.question.trim().length<=2000)
         input={question:body.question.trim(),documentId:null,history:sanitizeMemory(body.history)};
       else input=parseRequest(body);
