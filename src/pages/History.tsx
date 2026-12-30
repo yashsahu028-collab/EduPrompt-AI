@@ -79,7 +79,7 @@ export default function History() {
         </button>
       </div>
 
-      {error && <div role="alert" style={{ display: 'flex', alignItems: 'center', gap: 10, padding: 14, marginBottom: 18, borderRadius: 12, background: '#fff3f2', color: '#a43c35' }}><AlertCircle size={18} /><span>Unable to load some history: {error}</span></div>}
+      {error && <div role="alert" className="history-error"><AlertCircle size={18} /><span>Unable to load some history: {error}</span></div>}
 
       {!user ? (
         <Card><EmptyState icon={MessageCircle} title="Sign in to view your history" description="Your saved study resources are private to your account." action={<button className="text-button" onClick={() => nav('/login')}>Go to login <ArrowUpRight size={14} /></button>} /></Card>

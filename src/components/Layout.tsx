@@ -184,9 +184,9 @@ export function AppLayout() {
           </button>
         </div>
 
-        <div className="sidebar-label">MENU</div>
+        <div className="sidebar-label">WORKSPACE</div>
 
-        <nav className="sidebar-nav">
+        <nav className="sidebar-nav" aria-label="Study workspace">
           {navItems.map(item => {
             const Icon =
               Icons[item.icon as keyof typeof Icons] as React.ElementType
@@ -229,6 +229,7 @@ export function AppLayout() {
               className="mobile-menu"
               onClick={() => setMobileOpen(true)}
               aria-label="Open navigation"
+              aria-expanded={mobileOpen}
             >
               <Menu size={21} />
             </button>
@@ -241,10 +242,12 @@ export function AppLayout() {
                 type="button"
                 className={`topbar-welcome ${profileMenuOpen ? 'is-open' : ''}`}
                 onClick={() => setProfileMenuOpen(open => !open)}
+                aria-label="Account menu"
                 aria-haspopup="menu"
                 aria-expanded={profileMenuOpen}
               >
-                <span>Welcome to EduPrompt AI</span>
+                <span className="topbar-avatar" aria-hidden="true">{initials}</span>
+                <span title={profileUser.name}>{profileUser.name}</span>
                 <ChevronDown
                   size={16}
                   className={profileMenuOpen ? 'chevron-rotated' : ''}

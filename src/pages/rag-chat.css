@@ -9,5 +9,5 @@
 .rag-sources li { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; overflow-wrap: anywhere; }
 .rag-sources li strong { display: block; font-size: .78rem; }
 .rag-sources blockquote { margin: 4px 0 0; color: var(--muted); font-size: .78rem; line-height: 1.5; }
-html[data-theme='dark'] .rag-mode-label, html[data-theme='dark'] .rag-sources summary { color: #b4bfff; }
-html[data-theme='dark'] .rag-mode-fallback, html[data-theme='dark'] .rag-sources blockquote { color: #a7adc4; }
+html[data-theme='dark'] .rag-mode-label, html[data-theme='dark'] .rag-sources summary { color: var(--blue); }
+html[data-theme='dark'] .rag-mode-fallback, html[data-theme='dark'] .rag-sources blockquote { color: var(--muted); }

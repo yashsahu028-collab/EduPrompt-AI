@@ -10,6 +10,7 @@ import {
   CircleHelp,
   CheckCircle2,
   History,
+  ChevronRight,
 } from 'lucide-react';
 
 import { Button, Card, Field, Notice, PageHeader } from '../components/ui';
@@ -79,7 +80,7 @@ function MarkdownContent({ content }: { content: string }) {
         index += 1;
       }
       blocks.push(
-        <blockquote key={`quote-${index}`} style={{ margin: '12px 0', paddingLeft: 14, borderLeft: '3px solid #c7c9ff' }}>
+        <blockquote key={`quote-${index}`} style={{ margin: '12px 0', paddingLeft: 14, borderLeft: '3px solid var(--accent-border)' }}>
           {quoteLines.map((item, i) => <p key={i}>{renderInline(item)}</p>)}
         </blockquote>,
       );
@@ -152,35 +153,31 @@ function SavedList({
   label: string;
 }) {
   return (
-    <div style={{ marginTop: 18, borderTop: '1px solid #e8e8f0', paddingTop: 14 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 }}>
-        <History size={16} />
+    <div className="saved-list">
+      <div className="saved-list-heading">
+        <History size={16} aria-hidden="true" />
         <strong>Previously saved {label}</strong>
       </div>
       {records.length === 0 ? (
         <p className="form-footnote">Your saved {label} will appear here after generation.</p>
       ) : (
-        <div style={{ display: 'grid', gap: 8 }}>
+        <div className="saved-list-items">
           {records.map(record => (
             <button
               type="button"
               key={record.id}
               onClick={() => onSelect(record)}
-              style={{
-                textAlign: 'left',
-                border: '1px solid #e5e5ef',
-                borderRadius: 10,
-                padding: '10px 12px',
-                background: '#fff',
-                color: 'inherit',
-                cursor: 'pointer',
-              }}
+              className="saved-record"
             >
-              <strong>{record.title || `Saved ${label}`}</strong>
-              <span style={{ display: 'block', fontSize: 12, opacity: 0.65, marginTop: 4 }}>
-                {new Date(record.created_at).toLocaleString()}
-                {typeof record.score === 'number' ? ` · Score: ${record.score}` : ''}
+              <span className="saved-icon" aria-hidden="true"><FileText size={17} /></span>
+              <span className="saved-record-copy">
+                <strong title={record.title || `Saved ${label}`}>{record.title || `Saved ${label}`}</strong>
+                <small>
+                  {new Date(record.created_at).toLocaleString()}
+                  {typeof record.score === 'number' ? ` · Score: ${record.score}` : ''}
+                </small>
               </span>
+              <ChevronRight size={16} aria-hidden="true" />
             </button>
           ))}
         </div>
@@ -324,11 +321,14 @@ Generate the summary now.`;
               <option>Quick overview</option><option>Detailed summary</option><option>Chapter-wise summary</option><option>Exam revision</option>
             </select>
           </Field>
-          <Field label="Difficulty level">
-            <select value={t.difficulty} onChange={e => t.setDifficulty(e.target.value)}>
-              <option>Beginner</option><option>Medium</option><option>Advanced</option>
-            </select>
-          </Field>
+          <div className="field">
+            <span id="summary-difficulty-label">Difficulty level</span>
+            <div className="choice-row" role="group" aria-labelledby="summary-difficulty-label">
+              {['Beginner', 'Medium', 'Advanced'].map(level => (
+                <button type="button" key={level} aria-pressed={t.difficulty === level} className={`choice ${t.difficulty === level ? 'selected' : ''}`} onClick={() => t.setDifficulty(level)}>{level}</button>
+              ))}
+            </div>
+          </div>
           <label className="check-option">
             <input type="checkbox" checked={includeChapter} onChange={e => setIncludeChapter(e.target.checked)} />
             Include chapter-wise breakdown
@@ -581,20 +581,22 @@ correctAnswer must be a zero-based number from 0 to 3.`;
               {t.docs.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
             </select>
           </Field>
-          <Field label="Number of questions">
-            <div className="choice-row">
+          <div className="field">
+            <span id="quiz-count-label">Number of questions</span>
+            <div className="choice-row" role="group" aria-labelledby="quiz-count-label">
               {['5', '10', '15', '20'].map(n => (
-                <button type="button" key={n} className={`choice ${count === n ? 'selected' : ''}`} onClick={() => setCount(n)}>{n}</button>
+                <button type="button" key={n} aria-pressed={count === n} className={`choice ${count === n ? 'selected' : ''}`} onClick={() => setCount(n)}>{n}</button>
               ))}
             </div>
-          </Field>
-          <Field label="Difficulty">
-            <div className="choice-row">
+          </div>
+          <div className="field">
+            <span id="quiz-difficulty-label">Difficulty</span>
+            <div className="choice-row" role="group" aria-labelledby="quiz-difficulty-label">
               {['Easy', 'Medium', 'Hard'].map(n => (
-                <button type="button" key={n} className={`choice ${t.difficulty === n ? 'selected' : ''}`} onClick={() => t.setDifficulty(n)}>{n}</button>
+                <button type="button" key={n} aria-pressed={t.difficulty === n} className={`choice ${t.difficulty === n ? 'selected' : ''}`} onClick={() => t.setDifficulty(n)}>{n}</button>
               ))}
             </div>
-          </Field>
+          </div>
           <Button disabled={!t.doc || t.loading} onClick={generateQuiz}><Sparkles size={16} />{t.loading ? 'Generating questions...' : 'Generate MCQs'}</Button>
           <p className="form-footnote">Questions and explanations are generated from your selected PDF using Gemini AI.</p>
           {error && <Notice>{error}</Notice>}
@@ -612,9 +614,9 @@ correctAnswer must be a zero-based number from 0 to 3.`;
             <div className="output-placeholder"><div className="output-empty-icon"><CircleHelp size={25} /></div><b>Your questions will appear here</b><span>Select a PDF and quiz settings, then click Generate MCQs.</span></div>
           ) : (
             <div style={{ padding: '12px 4px' }}>
-              {showResults && <div style={{ padding: 16, marginBottom: 18, borderRadius: 12, background: '#f1efff' }}><h3 style={{ margin: '0 0 6px' }}>Your score: {score} / {questions.length}</h3><p style={{ margin: 0 }}>{Math.round((score / questions.length) * 100)}% correct</p></div>}
+              {showResults && <div className="quiz-tool-result"><h3 style={{ margin: '0 0 6px' }}>Your score: {score} / {questions.length}</h3><p style={{ margin: 0 }}>{Math.round((score / questions.length) * 100)}% correct</p></div>}
               {questions.map((question, questionIndex) => (
-                <div key={questionIndex} style={{ padding: '18px 4px', borderBottom: '1px solid #e8e8f0' }}>
+                <div key={questionIndex} className="quiz-tool-question">
                   <h3 style={{ margin: '0 0 14px', lineHeight: 1.5 }}>{questionIndex + 1}. {question.question}</h3>
                   <div style={{ display: 'grid', gap: 9 }}>
                     {question.options.map((option, optionIndex) => {
@@ -628,13 +630,8 @@ correctAnswer must be a zero-based number from 0 to 3.`;
                           key={optionIndex}
                           disabled={showResults}
                           onClick={() => setAnswers(current => ({ ...current, [questionIndex]: optionIndex }))}
-                          style={{
-                            display: 'flex', alignItems: 'center', gap: 10, textAlign: 'left',
-                            padding: '12px 14px', borderRadius: 10,
-                            border: showCorrect ? '1px solid #22a06b' : showWrong ? '1px solid #dc5555' : selected ? '1px solid #7770ed' : '1px solid #e3e4ee',
-                            background: showCorrect ? '#effaf4' : showWrong ? '#fff2f2' : selected ? '#f3f1ff' : '#ffffff',
-                            color: 'inherit', cursor: showResults ? 'default' : 'pointer',
-                          }}
+                          className={`quiz-tool-choice ${showCorrect ? 'correct' : showWrong ? 'wrong' : selected ? 'selected' : ''}`}
+                          aria-pressed={selected}
                         >
                           <strong>{String.fromCharCode(65 + optionIndex)}.</strong><span>{option}</span>
                           {showCorrect && <CheckCircle2 size={17} />}
@@ -643,7 +640,7 @@ correctAnswer must be a zero-based number from 0 to 3.`;
                     })}
                   </div>
                   {showResults && (
-                    <div style={{ marginTop: 12, padding: 12, borderRadius: 10, background: '#f7f7fb' }}>
+                    <div className="quiz-tool-explanation">
                       <strong>{answers[questionIndex] === question.correctAnswer ? 'Correct!' : `Correct answer: ${String.fromCharCode(65 + question.correctAnswer)}. ${question.options[question.correctAnswer]}`}</strong>
                       <p style={{ margin: '6px 0 0', lineHeight: 1.6 }}>{question.explanation}</p>
                     </div>

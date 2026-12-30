@@ -1,5 +1,5 @@
 /* Phase 3: local video study preview, using the existing theme variables. */
-.video-learning-layout { display:grid; gap:18px; max-width:920px; margin:0 auto; }
+.video-learning-layout { display:grid; gap:18px; max-width:1020px; margin:0 auto; }
 .video-input-card,.video-result { display:grid; gap:14px; }
 .video-input-card form { display:grid; gap:14px; }
 .video-input-card form > .btn { justify-self:start; }
@@ -24,7 +24,7 @@
 .video-chapter-heading > span {color:var(--muted);font-size:13px;}
 .video-source-link {display:inline-flex;align-items:center;gap:6px;color:var(--blue);font-size:13px;justify-self:start;}
 .video-chapter-list {display:grid;gap:8px;max-height:340px;overflow-y:auto;}
-.video-chapter {display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;border:1px solid var(--line);border-radius:10px;background:transparent;color:var(--ink);padding:10px 12px;cursor:pointer;}
+.video-chapter {display:flex;align-items:center;justify-content:space-between;gap:12px;text-align:left;border:1px solid var(--line);border-radius:10px;background:var(--surface-raised);color:var(--ink);padding:10px 12px;cursor:pointer;}
 .video-chapter.active {background:var(--soft);border-color:var(--blue);}
 .video-chapter > span {min-width:0;display:grid;gap:4px;}
 .video-chapter small {white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--muted);font-size:12px;}
@@ -43,7 +43,7 @@
 .video-chat-user {justify-self:end;max-width:88%;padding:12px 14px;border-radius:12px;background:var(--soft);color:var(--ink);}
 .video-chat-user > span {font-size:12px;font-weight:650;color:var(--muted);}
 .video-chat-user p,.video-chat-answer p {margin:6px 0 0;line-height:1.65;white-space:pre-wrap;overflow-wrap:anywhere;}
-.video-chat-answer {padding:12px 14px;border:1px solid var(--line);border-radius:12px;color:var(--ink);}
+.video-chat-answer {background:var(--surface-raised);padding:12px 14px;border:1px solid var(--line);border-radius:12px;color:var(--ink);}
 .video-chat-answer > b {color:var(--blue);font-size:13px;}
 .video-chat-claim + .video-chat-claim {margin-top:12px;border-top:1px solid var(--line);padding-top:10px;}
 .video-chat-evidence {display:flex;align-items:flex-start;gap:8px;margin-top:8px;color:var(--muted);font-size:12px;line-height:1.5;}
@@ -53,7 +53,7 @@
 .video-chat-form > .btn {justify-self:start;}
 .video-saved-row {display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:stretch;gap:8px;}
 .video-delete {display:grid;place-items:center;align-self:center;border:1px solid var(--line);border-radius:9px;background:transparent;color:var(--muted);padding:10px;cursor:pointer;}
-.video-delete:hover {color:#b91c1c;border-color:#b91c1c;}
+.video-delete:hover {color:var(--danger);border-color:var(--danger);}
 .video-delete:focus-visible {outline:2px solid var(--blue);outline-offset:2px;}
 .video-delete:disabled {opacity:.55;cursor:default;}
 .video-lecture {display:grid;gap:16px;min-width:0;}
@@ -68,8 +68,8 @@
 .lecture-window p,.lecture-detail > p {margin:0;color:var(--muted);line-height:1.55;overflow-wrap:anywhere;}
 .lecture-window .btn {justify-self:start;}
 .lecture-status {font-size:12px;font-weight:650;color:var(--muted);background:var(--soft);padding:4px 8px;border-radius:8px;}
-.lecture-status.ready {color:#16804a;}
-.lecture-status.failed {color:#b91c1c;}
+.lecture-status.ready {color:var(--success);background:var(--success-bg); }
+.lecture-status.failed {color:var(--danger);background:var(--danger-bg); }
 .lecture-status.processing {color:var(--blue);}
 .lecture-detail {border:1px solid var(--line);border-radius:10px;padding:12px;}
 .lecture-detail summary {cursor:pointer;font-weight:650;color:var(--ink);}
