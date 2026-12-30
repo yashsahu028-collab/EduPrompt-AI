@@ -44,7 +44,7 @@ export function Brand({ light = false }: { light?: boolean }) {
 }
 
 export function AppLayout() {
-  const {videoBetaEnabled}=useAuth()
+  const {videoBetaEnabled,user}=useAuth()
   const navItems = (videoPreviewEnabled || videoBetaEnabled) ? [
     ...baseNavItems.slice(0,3), { label:'Video Learning', path:'/video-learning', icon:'Video' }, ...baseNavItems.slice(3)
   ] : baseNavItems
@@ -67,14 +67,7 @@ export function AppLayout() {
     let mounted = true
 
     async function loadProfile() {
-      if (!supabase) return
-
-      const { data: userData, error: userError } =
-        await supabase.auth.getUser()
-
-      if (userError || !userData.user || !mounted) return
-
-      const user = userData.user
+      if (!supabase || !user || !mounted) return
       const email = user.email ?? ''
 
       const { data: profile } = await supabase
@@ -96,21 +89,11 @@ export function AppLayout() {
       })
     }
 
-    loadProfile()
-
-    const {
-      data: { subscription },
-    } = supabase
-      ? supabase.auth.onAuthStateChange(() => {
-          loadProfile()
-        })
-      : { data: { subscription: { unsubscribe: () => undefined } } }
-
-    return () => {
-      mounted = false
-      subscription.unsubscribe()
-    }
-  }, [])
+    setProfileUser({name:'Student',email:''})
+    // AuthProvider already handles session changes. Skip StrictMode's cancelled mount.
+    queueMicrotask(loadProfile)
+    return () => { mounted = false }
+  }, [user?.id, user?.email, user?.user_metadata?.full_name])
 
   useEffect(() => {
     function handleOutsideClick(event: MouseEvent) {

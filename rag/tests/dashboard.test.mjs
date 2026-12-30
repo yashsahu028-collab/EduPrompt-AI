@@ -21,3 +21,12 @@ test('missing RPC, network error or malformed result uses legacy path',async()=>
   for(const rpc of [()=>({error:{code:'PGRST202'}}),()=>{throw Error()},()=>({data:{weekly:[]}})])
     assert.equal(await previewDashboard({rpc},start,url,'true'),null)
 })
+test('overlapping dashboard requests share only the same owner and day until settlement',async()=>{
+  let calls=0
+  const client={rpc:async()=>{calls++;return {error:true}}}
+  const run=id=>previewDashboard(client,start,url,'true',id)
+  await Promise.all([run('a'),run('a'),run('b')])
+  assert.equal(calls,2)
+  await run('a')
+  assert.equal(calls,3)
+})

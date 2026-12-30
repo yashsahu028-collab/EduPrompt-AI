@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ -f supabase/.temp/project-ref || -n "${SUPABASE_PROJECT_ID:-}" ]]; then
+  echo 'Refusing a hosted-project-linked directory.' >&2
+  exit 1
+fi
+if ! grep -qx 'VITE_SUPABASE_URL=http://127.0.0.1:54321' .env.local ||
+   ! grep -qx 'VITE_RAG_STAGE_PROJECT_REF=local-eduprompt' .env.local; then
+  echo 'Use the verified local preview worktree.' >&2
+  exit 1
+fi
+status="$(supabase status -o env)"
+if ! printf '%s\n' "$status" | grep -Eq '^API_URL="?http://(127\.0\.0\.1|localhost):54321"?$'; then
+  echo 'Local Supabase API not confirmed. Start Docker and local Supabase.' >&2
+  exit 1
+fi
+# Only the existing local preview. No exposed ports, volumes or permanent secrets.
+test -f supabase/.env.local
+grep -qx 'RAG_STAGE_PROJECT_REF=local-eduprompt' supabase/.env.local
+network=$(docker inspect -f '{{range $key, $value := .NetworkSettings.Networks}}{{$key}}{{end}}' supabase_kong_eduprompt-phase2-preview)
+[[ "$network" == supabase_network_eduprompt-phase2-preview ]] || { echo 'Expected the isolated preview network.' >&2; exit 1; }
+umask 077
+envfile=$(mktemp)
+cid=''
+cleanup() {
+  rm -f "$envfile"
+  if [[ -n "$cid" ]]; then docker stop "$cid" >/dev/null || true; fi
+}
+trap cleanup EXIT
+export EDU_REDIS_PASSWORD=$(openssl rand -hex 32)
+[[ ${#EDU_REDIS_PASSWORD} == 64 ]]
+grep -vE '^(FAST_CHAT_ENABLED|EDU_REDIS_PASSWORD)=' supabase/.env.local > "$envfile"
+printf '\nFAST_CHAT_ENABLED=true\nEDU_REDIS_PASSWORD=%s\n' "$EDU_REDIS_PASSWORD" >> "$envfile"
+cid=$(docker run -d --rm --network "$network" --name edu43-redis -e EDU_REDIS_PASSWORD redis:7-alpine \
+  sh -c 'exec redis-server --requirepass "$EDU_REDIS_PASSWORD" --save "" --appendonly no --maxmemory 64mb --maxmemory-policy noeviction')
+unset EDU_REDIS_PASSWORD
+supabase functions serve --env-file "$envfile"

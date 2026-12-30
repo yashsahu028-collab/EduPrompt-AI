@@ -1,4 +1,4 @@
-// Explicit opt-in, local-only benchmark. Each trial calls Gemini; no prompts,
+// Local only. Cache misses can call Gemini. No prompts,
 // answer text, user IDs, JWTs, document IDs, or credentials are printed.
 import { readFileSync, existsSync } from 'node:fs';
 import { createClient } from '@supabase/supabase-js';
@@ -10,6 +10,8 @@ function parsePairs(text,separator='='){
 }
 async function main(){
   const args=process.argv.slice(2);
+  const cacheTest=args.length===1 && args[0]==='--cache';
+  if(cacheTest) args[0]='--run';
   if(args[0]!=='--run' || args.length>2)throw new Error('Usage: node rag/benchmark_fast_chat.mjs --run [1-5 trials per mode]');
   const runs=Number(args[1]??1);
   if(!Number.isInteger(runs)||runs<1||runs>5)throw new Error('Choose 1–5 trials per mode (up to 20 AI requests).');
@@ -29,18 +31,25 @@ async function main(){
   const {data:status,error:statusError}=await client.rpc('rag_chat_document_v2',{p_document_id:docId});
   if(statusError||status?.[0]?.indexed!==true)throw new Error('Local PDF has no compatible RAG index.');
   const headers={apikey:key,Authorization:'Bearer '+auth.data.session.access_token,'Content-Type':'application/json'};
-  const question='What is a data structure?';
+  const defaultQuestion='What is a data structure?';
   const results=[];
   for(let i=0;i<runs;i++){
     // Alternate order to reduce systematic warm-up bias. This is a small smoke
     // benchmark, not a statistically reliable production p95 or accuracy score.
-    const cases=[
+    const cases=cacheTest?[
+      ['general-first','fast-chat',null,true],
+      ['general-repeat','fast-chat',null,true],
+      ['pdf-first','fast-chat',docId,true],
+      ['pdf-repeat','fast-chat',docId,true],
+      ['pdf-comparison','fast-chat',docId,true,'Explain linear and nonlinear data structures.'],
+      ['pdf-refusal','fast-chat',docId,true,'Who discovered gravity?'],
+    ]:[
       ['legacy-general','gemini-ai',null,false],
       ['fast-general','fast-chat',null,true],
       ['legacy-pdf','gemini-ai',docId,false],
       ['fast-indexed-pdf','fast-chat',docId,true],
     ];
-    for(const [label,endpoint,id,streaming] of i%2?cases.reverse():cases){
+    for(const [label,endpoint,id,streaming,question=defaultQuestion] of i%2?cases.reverse():cases){
       const start=performance.now();
       let first=null, final, errorCode=null, serverMetrics=null;
       try {
@@ -56,18 +65,32 @@ async function main(){
             if(frame.type==='final'){final=frame.reply;serverMetrics=frame.metrics;if(first===null)first=performance.now()-start;}
           }
           if(!final?.answer||final.mode==='fallback_required')throw new Error('INCOMPLETE');
-          if(id&&(final.status!=='answered'||!final.citations?.length))throw new Error('NO_GROUNDED_ANSWER');
+          if(cacheTest){
+            const cache=serverMetrics?.cache;
+            if(cache?.backend!=='redis') throw new Error('REDIS_OFFLINE');
+            if(label.endsWith('repeat') && (cache.answer!=='hit'||(id&&cache.embedding!=='hit'))) throw new Error('CACHE_MISS');
+            const pages=new Set(final.citations?.map(c=>c.page));
+            if(label==='pdf-refusal'){
+              if(final.status!=='insufficient_context'||pages.size)throw new Error('BAD_REFUSAL');
+            }else if(id){
+              if(final.status!=='answered')throw new Error('NO_GROUNDED_ANSWER');
+              if(label==='pdf-comparison'){
+                if(!pages.has(2)||!pages.has(3)||!/non[- ]?linear/i.test(final.answer))throw new Error('CHECK_COMPARISON');
+              }else if(!pages.has(1)||!/organi[sz]|stor/i.test(final.answer))throw new Error('CHECK_DEFINITION');
+            }
+          }else if(id&&(final.status!=='answered'||!final.citations?.length))throw new Error('NO_GROUNDED_ANSWER');
         }else{
           const payload=await response.json();
           if(typeof payload?.answer!=='string'||!payload.answer.trim())throw new Error('INCOMPLETE');
           first=performance.now()-start;
         }
-      }catch(err){errorCode=/^(?:HTTP_\d{3}|INCOMPLETE|NO_GROUNDED_ANSWER)$/.test(err?.message)?err.message:'REQUEST_FAILED';}
+      }catch(err){errorCode=/^(?:HTTP_\d{3}|REDIS_OFFLINE|BAD_REFUSAL|CACHE_MISS|CHECK_COMPARISON|CHECK_DEFINITION|INCOMPLETE|NO_GROUNDED_ANSWER)$/.test(err?.message)?err.message:'REQUEST_FAILED';}
       const entry={trial:i+1,mode:label,ok:!errorCode,elapsedMs:Math.round(performance.now()-start),firstTextMs:first===null?null:Math.round(first),errorCode,serverMetrics};
       results.push(entry);console.log(JSON.stringify(entry));
       // Respect quota; stop on rate limit instead of repeatedly retrying.
+      if(errorCode==='REDIS_OFFLINE')break;
       if(errorCode==='HTTP_429'){console.log('Stopped after provider quota error.');break;}
-      if(i<runs-1||label!==(i%2?'legacy-general':'fast-indexed-pdf'))await new Promise(resolve=>setTimeout(resolve,11000));
+      if(i<runs-1||label!==cases.at(-1)[0])await new Promise(resolve=>setTimeout(resolve,11000));
     }
     if(results.at(-1)?.errorCode==='HTTP_429')break;
   }

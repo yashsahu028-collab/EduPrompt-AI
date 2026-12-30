@@ -179,3 +179,72 @@ test('browser refuses partial or mismatched completion, cross-document or unveri
   const {post}=setup();
   await assert.rejects(consumeFastStream(await post({documentId:docId,question:'Stack?'}),otherId),/valid source citations/);
 });
+
+import {memoryStore,redisStore,requestCache,retryGemini} from '../../supabase/functions/fast-chat/cache.mjs';
+test('exact general repeats replay a complete stream, history and identity separate entries, expiry regenerates',async()=>{
+  let t=0,user='a';
+  const {post,calls}=setup({authenticate:async()=>({id:user})},{config:{...stage,store:memoryStore(()=>t)}});
+  const run=async body=>(await collect(await post(body))).at(-1);
+  assert.equal((await run()).metrics.cache.answer,'miss');
+  assert.equal((await run()).metrics.cache.answer,'hit');
+  assert.equal((await consumeFastStream(await post(),null)).answer,'Hello 🌟 student');
+  await run({documentId:null,question:'Explain stacks',history:[{role:'user',content:'Another context'}]});
+  user='b';await run();
+  t=301000;await run();
+  assert.equal(calls.filter(x=>x==='stream').length,4);
+});
+test('PDF hits still authorize, retrieve and revalidate. Edits, revocation and document changes isolate answers',async()=>{
+  let allowed=true,content=passage,lookups=0;
+  const {post,calls}=setup({
+    getDocument:async(_,id)=>allowed?{id,fileName:'doc',indexed:true,mimeType:'application/pdf'}:null,
+    retrieve:async(_,id)=>{lookups++;return [{document_id:id,chunk_index:0,page_number:3,content,similarity:0.92}]}
+  },{config:{...stage,store:memoryStore()}});
+  const run=async(documentId=docId)=>(await collect(await post({question:'What is a stack?',documentId}))).at(-1);
+  await run();
+  const warm=await run();
+  assert.equal(warm.metrics.cache.embedding,'hit');
+  assert.equal(warm.metrics.cache.answer,'hit');
+  assert.equal(warm.reply.citations[0].page,3);
+  assert.equal(lookups,2);
+  assert.equal(calls.filter(x=>x==='generate').length,1);
+  assert.equal((await run(otherId)).metrics.cache.answer,'miss');
+  content='This changed passage only explains how to implement a queue.';
+  assert.equal((await run()).reply.status,'insufficient_context');
+  assert.equal((await run()).metrics.cache.answer,'miss');
+  allowed=false;
+  assert.equal((await run()).status,404);
+});
+test('partial streams never become hits',async()=>{
+  let n=0;
+  const {post}=setup({},{config:{...stage,store:memoryStore()},fetcher:async()=>{n++;return providerStream([candidate('partial')])}});
+  for(let i=0;i<2;i++) assert.equal((await collect(await post())).at(-1).type,'error');
+  assert.equal(n,2);
+});
+test('duplicate lock releases and per-user quota expires',async()=>{
+  let t=1;
+  const store=memoryStore(()=>t);
+  const run=(user='u')=>requestCache(store,user,{question:'x'},'model',{},new AbortController().signal);
+  const first=await run();
+  await assert.rejects(run(),{status:409});
+  await first.release();
+  for(let i=0;i<10;i++) await (await run()).release();
+  await assert.rejects(run(),{status:429});
+  await (await run('someone else')).release();
+  t+=60001;await (await run()).release();
+});
+test('Redis unavailable uses bounded process fallback',async()=>{
+  const store=redisStore({connect:async()=>{throw Error('offline')}});
+  await store.set('test','ok',1);
+  assert.equal(await store.get('test'),'ok');
+  assert.equal(store.backend,'memory-fallback');
+});
+test('502/503 get one shared provider retry before output, never 429 or database calls',async()=>{
+  for(const status of [502,503,429]){
+    const stats={retries:0},init={signal:new AbortController().signal};
+    let n=0;
+    const fetcher=async()=>{n++;return new Response(null,{status})};
+    for(const url of ['http://kong:8000','https://generativelanguage.googleapis.com/v1beta/models/test','https://generativelanguage.googleapis.com/v1beta/models/test'])
+      await retryGemini(fetcher,url,init,stats);
+    assert.equal(n,status===429?3:4);
+  }
+});
