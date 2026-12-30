@@ -1,3 +1,4 @@
+import { previewDashboard } from '../lib/dashboard'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
@@ -80,6 +81,9 @@ export default function Dashboard() {
       weekStart.setDate(weekStart.getDate() - 6)
       const weekStartISO = weekStart.toISOString()
 
+      const snapshot = await previewDashboard(client, weekStart, import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_ENABLE_DASHBOARD_RPC)
+      if (cancelled) return
+
       const [
         profileResult,
         quizCountResult,
@@ -93,7 +97,16 @@ export default function Dashboard() {
         weeklyNotesResult,
         weeklyChatsResult,
         completedQuizzesResult,
-      ] = await Promise.all([
+      ] = snapshot ? [
+        { data: snapshot.profile },
+        { count: snapshot.completedCount },
+        { data: snapshot.summaries },
+        { data: snapshot.quizzes },
+        { data: snapshot.notes },
+        { data: snapshot.chats },
+        { data: [] }, { data: [] }, { data: [] }, { data: [] }, { data: [] },
+        { data: snapshot.completed },
+      ] as const : await Promise.all([
         client.from('profiles').select('full_name').eq('user_id', currentUser.id).maybeSingle(),
         client.from('quizzes').select('id', { count: 'exact', head: true }).eq('user_id', currentUser.id).not('score', 'is', null),
         client.from('summaries').select('id,title,created_at').eq('user_id', currentUser.id).order('created_at', { ascending: false }).limit(10),
@@ -179,12 +192,11 @@ export default function Dashboard() {
         }
       })
 
-      setWeeklyActivity(days.map((day) => ({ ...day, count: dayCounts.get(day.key) ?? 0 })))
+      setWeeklyActivity(days.map((day, i) => ({ ...day, count: snapshot?.weekly[i] ?? dayCounts.get(day.key) ?? 0 })))
 
       const performance: QuizPerformance[] = (completedQuizzesResult.data ?? [])
         .map((quiz) => {
-          const questions = Array.isArray(quiz.questions) ? quiz.questions : []
-          const total = questions.length
+          const total = 'total' in quiz ? quiz.total : Array.isArray(quiz.questions) ? quiz.questions.length : 0
           const score = typeof quiz.score === 'number' ? quiz.score : 0
           return {
             id: quiz.id,
