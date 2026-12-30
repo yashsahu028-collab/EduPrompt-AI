@@ -55,7 +55,7 @@ function message(error:unknown){
   return error instanceof Error&&error.message.length<=200?error.message:'Chapter processing failed. Retry manually.';
 }
 function mustPause(text:string) {
-  return /\[(?:QUOTA|API_ACCESS|BILLING|MODEL_ACCESS|VIDEO_ACCESS|CLIP_RANGE|INVALID_REQUEST|OUTPUT_SCHEMA)\]|please sign in|sign in first|unable to verify your session|please wait before starting another video|local test backend only/i.test(text);
+  return /\[(?:QUOTA|API_ACCESS|BILLING|MODEL_ACCESS|VIDEO_ACCESS|CLIP_RANGE|INVALID_REQUEST|OUTPUT_SCHEMA)\]|please sign in|sign in first|unable to verify your session|please wait before starting another video|local test backend only|video learning is not available|beta request limit|video beta access|verify your email/i.test(text);
 }
 export function sleepLecture(ms:number,signal:AbortSignal):Promise<void>{
   if(signal.aborted)return Promise.resolve();

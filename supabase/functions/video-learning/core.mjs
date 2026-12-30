@@ -1,7 +1,7 @@
 import { RequestError } from '../rag-chat/core.mjs';
 import { createLectureSearch, lectureProvider, parseLectureQuestion } from './lecture-rag.mjs';
 
-// Local-only Phase 3 pilot. No database writes, video downloads or persistent media.
+// Video Learning preview and restricted hosted beta. No video downloads or persistent media.
 export const MODEL = 'gemini-3.5-flash-lite';
 export const MAX_BYTES = 3 * 1024 * 1024;
 export const MAX_SECONDS = 60; // uploaded file limit
@@ -10,6 +10,9 @@ export const MAX_LECTURE_SECONDS = 2 * 60 * 60;
 const MAX_BODY = Math.ceil(MAX_BYTES / 3) * 4 + 4096;
 const ID = /^[A-Za-z0-9_-]{11}$/;
 const ORIGINS = new Set(['http://127.0.0.1:5173', 'http://localhost:5173']);
+const PRODUCTION_URL='https://uywwyycftsklxmncognu.supabase.co';
+const PRODUCTION_ORIGIN='https://eduprompt-ai-9mrm.onrender.com';
+export const productionEnabled=c=>c.supabaseUrl===PRODUCTION_URL&&c.betaDisabled!=='true'&&Boolean(c.anonKey&&c.geminiKey&&c.serviceRoleKey);
 class VideoError extends Error {
   constructor(status, message) { super(message); this.status = status; }
 }
@@ -248,7 +251,14 @@ export async function requestGemini(input, apiKey, fetcher=fetch, {
   return send();
 }
 export function createHandler(config, fetcher=fetch, retryOptions) {
-  const enabled=localEnabled(config);
+  const production=productionEnabled(config);
+  const enabled=localEnabled(config)||production;
+  const origins=production?new Set([PRODUCTION_ORIGIN]):ORIGINS;
+  const betaRpc=async(name,args)=>{
+    const response=await fetcher(config.supabaseUrl+'/rest/v1/rpc/'+name,{method:'POST',headers:{apikey:config.serviceRoleKey,Authorization:'Bearer '+config.serviceRoleKey,'Content-Type':'application/json'},body:JSON.stringify(args),redirect:'error',signal:AbortSignal.timeout(8000)});
+    if(!response.ok)throw new VideoError(503,'Video beta quota check failed. Try later.');
+    return response;
+  };
   // Per-runtime in-flight and cooldown controls are deliberately preview-only,
   // not a distributed production quota mechanism.
   const active=new Set(); const recent=new Map();
@@ -256,16 +266,17 @@ export function createHandler(config, fetcher=fetch, retryOptions) {
   return async req=>{
     const origin=req.headers.get('origin');
     const headers={'Content-Type':'application/json','Cache-Control':'no-store','Vary':'Origin'};
-    if(ORIGINS.has(origin)) {headers['Access-Control-Allow-Origin']=origin;
+    if(origins.has(origin)) {headers['Access-Control-Allow-Origin']=origin;
       headers['Access-Control-Allow-Headers']='authorization, apikey, content-type, x-client-info';
       headers['Access-Control-Allow-Methods']='POST, OPTIONS';}
     const respond=(status,data)=>new Response(JSON.stringify(data),{status,headers});
     if(!enabled) return respond(404,{error:'Video preview is disabled.'});
-    if(origin && !ORIGINS.has(origin)) return respond(403,{error:'Local preview origin required.'});
+    if(origin && !origins.has(origin)) return respond(403,{error:'An approved Video Learning origin is required.'});
     if(req.method==='OPTIONS') return new Response(null,{status:204,headers});
     if(req.method!=='POST') return respond(405,{error:'POST required.'});
     let userId;
     let acquired=false;
+    let lease;
     try {
       const auth=req.headers.get('authorization');
       if(!auth || !/^Bearer [^\s]+$/i.test(auth)) throw new VideoError(401,'Sign in first.');
@@ -274,6 +285,13 @@ export function createHandler(config, fetcher=fetch, retryOptions) {
       const user=await session.json();
       if(typeof user.id!=='string'||!user.id) throw new VideoError(401,'Sign in first.');
       userId=user.id;
+      if(production){
+        if(user.is_anonymous===true||!user.email_confirmed_at)throw new VideoError(403,'Verify your email before accessing Video Learning.');
+        const access=await fetcher(config.supabaseUrl+'/rest/v1/video_beta_access_v1?select=enabled&user_id=eq.'+encodeURIComponent(userId)+'&enabled=eq.true',{headers:{Authorization:auth,apikey:config.anonKey},redirect:'error',signal:AbortSignal.timeout(8000)});
+        if(!access.ok)throw new VideoError(503,'Video beta access check failed.');
+        const rows=await access.json();
+        if(!Array.isArray(rows)||rows.length!==1||rows[0].enabled!==true)throw new VideoError(403,'Video beta access is not enabled for this account.');
+      }
       const now=Date.now();
       for(const [id,time] of recent) if(now-time>=10000) recent.delete(id);
       if(active.has(userId)||recent.has(userId)||active.size>=3) throw new VideoError(429,'Please wait before starting another video.');
@@ -282,6 +300,13 @@ export function createHandler(config, fetcher=fetch, retryOptions) {
       const input=isLecture?parseLectureQuestion(body):validateRequest(body);
       if(active.has(userId)||recent.has(userId)||active.size>=3) throw new VideoError(429,'Please wait before starting another video.');
       active.add(userId); acquired=true;
+      if(production){
+        if(isLecture&&input.chapters.length>12)throw new VideoError(400,'Private beta supports up to 12 chapters per lecture-note search.');
+        const proposed=crypto.randomUUID();
+        const result=await betaRpc('video_beta_reserve_v1',{p_user_id:userId,p_lease:proposed});
+        if(await result.json()!==true)throw new VideoError(429,'Beta request limit reached or another request is active. Wait, or retry tomorrow.');
+        lease=proposed;
+      }
       if(isLecture)return respond(200,await searchLecture(input,userId));
       const response=await requestGemini(input,config.geminiKey,fetcher,retryOptions);
       if(!response.ok) throw await safeProviderError(response,input.kind);
@@ -301,6 +326,7 @@ export function createHandler(config, fetcher=fetch, retryOptions) {
       const timedOut=err?.name==='TimeoutError'||err?.name==='AbortError';
       return respond(timedOut?504:502,{error:timedOut?'Gemini processing timed out. Try a shorter chapter.':'Video processing could not complete. Try again.'});
     } finally {
+      if(lease)try{await betaRpc('video_beta_release_v1',{p_user_id:userId,p_lease:lease});}catch{/* Lease expires if release is unavailable. */}
       if(acquired) {active.delete(userId);recent.set(userId,Date.now());}
     }
   };

@@ -1,3 +1,4 @@
+import { productionVideoBackend } from '../lib/videoAccess';
 import { useEffect, useRef, useState } from 'react';
 import { BookOpen, FileVideo, Link, ListChecks, Sparkles, Timer, Video, ChevronRight, ExternalLink, MessageCircle, Send, Bookmark, Trash2, Layers } from 'lucide-react';
 import { Button, Card, Field, Notice, PageHeader } from '../components/ui';
@@ -65,7 +66,7 @@ function VideoWorkspace({userId}:{userId:string}) {
     try {
       const row=await saveChapter(userId,pack,activeTurns,choices);
       setSavedChapters(old=>[row,...old.filter(x=>chapterKey(x.pack)!==chapterKey(row.pack))].slice(0,100));
-      setStorageMessage('Chapter, conversation and quiz choices saved to your local test account.');
+      setStorageMessage('Chapter, conversation and quiz choices saved to your account.');
     } catch(e){setStorageError(e instanceof Error?e.message:'Could not save chapter.');}
     finally{setStorageBusy(false);}
   }
@@ -164,6 +165,7 @@ function VideoWorkspace({userId}:{userId:string}) {
           <Button type="button" variant={kind==='file'&&!lectureMode?'primary':'secondary'} disabled={locked} aria-pressed={kind==='file'&&!lectureMode} onClick={()=>choose('file')}><FileVideo size={17}/> Upload video</Button>
           <Button type="button" variant={lectureMode?'primary':'secondary'} disabled={locked} aria-pressed={lectureMode} onClick={()=>{setLectureMode(true);setKind('youtube');setError('');}}><Layers size={17}/> Full lecture</Button>
         </div>
+        {productionVideoBackend&&<p className="video-hint">Private beta: up to 20 admitted AI requests per UTC day and 12 chapters per lecture-note search. A request may use multiple Gemini calls.</p>}
         <VideoLecture hidden={!lectureMode} disabled={busy||askBusy||storageBusy||libraryRagBusy} onRunningChange={setLectureRunning} onOpenChapter={openLectureChapter}/>
         {!lectureMode&&<form id="video-study-form" onSubmit={e=>{e.preventDefault();void generate();}}>
           {kind==='youtube'?<><Field label="Public YouTube video URL">
@@ -180,7 +182,7 @@ function VideoWorkspace({userId}:{userId:string}) {
           </div></>:<Field label="MP4 or WebM (up to 3 MB and 60 seconds)">
             <input type="file" accept="video/mp4,video/webm" required onChange={e=>setFile(e.target.files?.[0]??null)} disabled={locked}/>
           </Field>}
-          <p className="video-hint">{kind==='youtube'?'Choose a start and chapter length within the video (up to the first two hours). Gemini receives the link and requested window; each chapter uses an AI request (one retry may occur on a temporary 503 error).':'Choose a short educational clip from your device.'} Only submit media you are authorized to share with Gemini. {kind==='youtube'?'Save a generated chapter explicitly to your local test account.':'Uploaded clips and their study packs remain temporary.'}</p>
+          <p className="video-hint">{kind==='youtube'?'Choose a start and chapter length within the video (up to the first two hours). Gemini receives the link and requested window; each chapter uses an AI request (one retry may occur on a temporary 503 error).':'Choose a short educational clip from your device.'} Only submit media you are authorized to share with Gemini. {kind==='youtube'?'Save a generated chapter explicitly to your account.':'Uploaded clips and their study packs remain temporary.'}</p>
           <Button type="submit" disabled={locked||(kind==='youtube'?!url.trim():!file)}><Sparkles size={17}/>{busy?'Analyzing video…':'Generate study pack'}</Button>
         </form>}
         {busy&&<p role="status" className="video-hint">Video analysis may take up to a minute.</p>}

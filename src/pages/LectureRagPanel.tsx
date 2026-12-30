@@ -1,3 +1,4 @@
+import {productionVideoBackend} from '../lib/videoAccess';
 import {useRef,useState} from 'react';
 import {ExternalLink,MessageCircle,Send} from 'lucide-react';
 import {Button,Field,Notice} from '../components/ui';
@@ -7,13 +8,14 @@ import {time,timestampLink} from '../lib/videoChapters';
 
 type Props={source:LectureSource;disabled:boolean;onRunningChange:(busy:boolean)=>void;scope:'batch'|'library'};
 export default function LectureRagPanel({source,disabled,onRunningChange,scope}:Props) {
+  const tooMany=productionVideoBackend&&source.chapters.length>12;
   const [question,setQuestion]=useState('');
   const [result,setResult]=useState<{question:string;reply:LectureReply}|null>(null);
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
   const pending=useRef(false);
   async function ask(){
-    if(disabled||pending.current||!question.trim())return;
+    if(disabled||tooMany||pending.current||!question.trim())return;
     const q=question.trim();
     pending.current=true;setBusy(true);setError('');onRunningChange(true);
     try {const reply=await askLecture(source,q);setResult({question:q,reply});setQuestion('');}
@@ -22,12 +24,13 @@ export default function LectureRagPanel({source,disabled,onRunningChange,scope}:
   }
   return <section className="lecture-overview video-chat-card" aria-label="Ask across lecture chapters">
     <h3><MessageCircle size={19}/> Ask the lecture</h3>
-    <p className="video-hint">Search {source.chapters.length} {scope==='batch'?'ready batch':'available saved/session'} chapter{source.chapters.length===1?'':'s'} from this video (up to 60). Only their generated summaries and notes are sent to Gemini, not the video. Missing windows are excluded. Timestamps are AI estimates; check the original video.</p>
+    <p className="video-hint">Search {source.chapters.length} {scope==='batch'?'ready batch':'available saved/session'} chapter{source.chapters.length===1?'':'s'} from this video (up to {productionVideoBackend?12:60}). Only their generated summaries and notes are sent to Gemini, not the video. Missing windows are excluded. Timestamps are AI estimates; check the original video.</p>
+    {tooMany&&<p className="video-hint">Select a smaller set of up to 12 chapters for beta lecture search.</p>}
     <form className="video-chat-form" onSubmit={e=>{e.preventDefault();void ask();}}>
       <Field label="Question about these chapters">
         <textarea rows={3} required maxLength={500} value={question} disabled={disabled||busy} onChange={e=>setQuestion(e.target.value)} placeholder="What concepts are explained across the lecture?"/>
       </Field>
-      <Button type="submit" disabled={disabled||busy||!question.trim()}><Send size={16}/>{busy?'Searching lecture notes…':'Ask AI'}</Button>
+      <Button type="submit" disabled={disabled||busy||tooMany||!question.trim()}><Send size={16}/>{busy?'Searching lecture notes…':'Ask AI'}</Button>
     </form>
     {busy&&<p role="status" className="video-hint">Retrieving relevant notes and generating a cited answer…</p>}
     {error&&<div role="alert"><Notice>{error}</Notice></div>}

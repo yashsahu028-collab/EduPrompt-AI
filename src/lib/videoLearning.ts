@@ -1,6 +1,7 @@
 import { parseLectureReply } from './videoRag';
 import type { LectureSource, LectureReply } from './videoRag';
 import { supabase } from './supabase';
+import { productionVideoBackend } from './videoAccess';
 import { isCanonicalYoutube, MAX_LECTURE_SECONDS, MAX_YOUTUBE_SECONDS } from './videoChapters';
 import { parseVideoChatReply, MAX_VIDEO_QUESTION } from './videoChat';
 import type { VideoChatReply } from './videoChat';
@@ -56,12 +57,12 @@ export async function prepareVideo(file:File):Promise<VideoSource> {
 }
 
 async function invokeVideo(body:Record<string,unknown>):Promise<unknown> {
-  if(!videoPreviewEnabled||!supabase) throw new Error('Video preview is available on the local test backend only.');
+  if((!videoPreviewEnabled&&!productionVideoBackend)||!supabase) throw new Error('Video Learning is not available on this backend.');
   const {data:{session}}=await supabase.auth.getSession();
   if(!session) throw new Error('Please sign in.');
   const {data,error}=await supabase.functions.invoke('video-learning',{body});
   if(error) {
-    let message='Video generation failed. Check the local Edge Function and try again.';
+    let message='Video generation failed. Check the Edge Function and try again.';
     try {
       const body=await (error as {context?:Response}).context?.json();
       if(typeof body?.error==='string' && body.error.length<200) message=body.error;
@@ -101,6 +102,7 @@ export async function askVideoChapter(chapter:VideoPack,question:string,
 export async function askLecture(source:LectureSource,question:string):Promise<LectureReply> {
   const clean=question.trim();
   if(!clean||clean.length>500)throw new Error('Enter a question of up to 500 characters.');
+  if(productionVideoBackend&&source.chapters.length>12)throw new Error('Private beta supports up to 12 chapters per lecture-note search.');
   const data=await invokeVideo({action:'lecture_ask',...source,question:clean});
   return parseLectureReply(data,source);
 }

@@ -9,6 +9,8 @@ import Auth from './pages/Auth';
 import Dashboard from './pages/Dashboard';
 import Documents from './pages/Documents';
 import Chat from './pages/Chat';
+import LegacyChat from './pages/LegacyChat';
+import { ragPreviewEnabled } from './lib/ai';
 import { videoPreviewEnabled } from './lib/videoLearning';
 
 import {
@@ -21,7 +23,7 @@ import Quiz from './pages/Quiz';
 import History from './pages/History';
 import Settings from './pages/Settings';
 
-import { AuthProvider } from './pages/AuthContext';
+import { AuthProvider, useAuth } from './pages/AuthContext';
 import {
   ProtectedRoute,
   PublicOnlyRoute,
@@ -59,6 +61,13 @@ function ThemeInitializer() {
   return null;
 }
 
+function VideoEntry() {
+  const {videoBetaEnabled,videoBetaLoading}=useAuth();
+  if(videoBetaLoading)return <p>Checking Video Learning access…</p>;
+  if(!videoPreviewEnabled&&!videoBetaEnabled)return <Navigate to="/dashboard" replace/>;
+  return <Suspense fallback={<p>Loading video learning…</p>}><VideoLearning /></Suspense>;
+}
+
 export default function App() {
   return (
     <AuthProvider>
@@ -86,8 +95,8 @@ export default function App() {
             <Route element={<AppLayout />}>
               <Route path="/dashboard" element={<Dashboard />} />
               <Route path="/documents" element={<Documents />} />
-              <Route path="/chat" element={<Chat />} />
-              {videoPreviewEnabled && <Route path="/video-learning" element={<Suspense fallback={<p>Loading video learning…</p>}><VideoLearning /></Suspense>} />}
+              <Route path="/chat" element={ragPreviewEnabled?<Chat />:<LegacyChat />} />
+              <Route path="/video-learning" element={<VideoEntry />} />
               <Route path="/summarizer" element={<Summarizer />} />
               <Route path="/quiz-generator" element={<QuizGenerator />} />
               <Route path="/quiz" element={<Quiz />} />

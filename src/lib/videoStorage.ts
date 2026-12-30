@@ -1,19 +1,20 @@
 import { supabase } from './supabase';
 import { videoPreviewEnabled } from './videoLearning';
+import { productionVideoBackend } from './videoAccess';
 import { makeSavedChapter, readSavedChapter } from './videoStorageData';
 import type { VideoPack } from './videoLearning';
 import type { VideoTurn } from './videoChat';
 const TABLE='video_study_chapters_v1';
 const columns='video_id,start_seconds,analysis_seconds,pack,chat,quiz_choices,updated_at';
 async function owner(expectedId:string) {
-  if(!videoPreviewEnabled||!supabase)throw new Error('Saved video chapters are available on the local preview only.');
+  if((!videoPreviewEnabled&&!productionVideoBackend)||!supabase)throw new Error('Saved video chapters are unavailable on this backend.');
   const {data,error}=await supabase.auth.getUser();
   if(error||!data.user||data.user.id!==expectedId)throw new Error('Please sign in again.');
   return {client:supabase,id:data.user.id};
 }
 function failed(error:{code?:string}) {
-  if(['42P01','PGRST205','PGRST204'].includes(error.code??''))return new Error('Local video storage is not ready. Run the Phase 3.4 setup command.');
-  return new Error('Saved chapter request failed. Check your local backend and retry.');
+  if(['42P01','PGRST205','PGRST204'].includes(error.code??''))return new Error('Video storage is not ready. Contact the administrator.');
+  return new Error('Saved chapter request failed. Check your account access and retry.');
 }
 export async function listSavedChapters(userId:string) {
   const {client,id}=await owner(userId);

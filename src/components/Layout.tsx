@@ -21,9 +21,7 @@ import { navItems as baseNavItems } from '../data'
 import { videoPreviewEnabled } from '../lib/videoLearning'
 import { supabase } from '../lib/supabase'
 
-const navItems = videoPreviewEnabled ? [
-  ...baseNavItems.slice(0,3), { label:'Video Learning', path:'/video-learning', icon:'Video' }, ...baseNavItems.slice(3)
-] : baseNavItems
+import { useAuth } from '../pages/AuthContext'
 
 type ProfileMenuUser = {
   name: string
@@ -46,6 +44,10 @@ export function Brand({ light = false }: { light?: boolean }) {
 }
 
 export function AppLayout() {
+  const {videoBetaEnabled}=useAuth()
+  const navItems = (videoPreviewEnabled || videoBetaEnabled) ? [
+    ...baseNavItems.slice(0,3), { label:'Video Learning', path:'/video-learning', icon:'Video' }, ...baseNavItems.slice(3)
+  ] : baseNavItems
   const [mobileOpen, setMobileOpen] = useState(false)
   const [profileMenuOpen, setProfileMenuOpen] = useState(false)
   const [profileUser, setProfileUser] = useState<ProfileMenuUser>({
