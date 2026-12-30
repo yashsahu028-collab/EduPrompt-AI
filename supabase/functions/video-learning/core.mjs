@@ -1,3 +1,6 @@
+import { RequestError } from '../rag-chat/core.mjs';
+import { createLectureSearch, lectureProvider, parseLectureQuestion } from './lecture-rag.mjs';
+
 // Local-only Phase 3 pilot. No database writes, video downloads or persistent media.
 export const MODEL = 'gemini-3.5-flash-lite';
 export const MAX_BYTES = 3 * 1024 * 1024;
@@ -249,6 +252,7 @@ export function createHandler(config, fetcher=fetch, retryOptions) {
   // Per-runtime in-flight and cooldown controls are deliberately preview-only,
   // not a distributed production quota mechanism.
   const active=new Set(); const recent=new Map();
+  const searchLecture=createLectureSearch(lectureProvider(config.geminiKey,fetcher));
   return async req=>{
     const origin=req.headers.get('origin');
     const headers={'Content-Type':'application/json','Cache-Control':'no-store','Vary':'Origin'};
@@ -273,9 +277,12 @@ export function createHandler(config, fetcher=fetch, retryOptions) {
       const now=Date.now();
       for(const [id,time] of recent) if(now-time>=10000) recent.delete(id);
       if(active.has(userId)||recent.has(userId)||active.size>=3) throw new VideoError(429,'Please wait before starting another video.');
-      const input=validateRequest(await readBody(req));
+      const body=await readBody(req);
+      const isLecture=body?.action==='lecture_ask';
+      const input=isLecture?parseLectureQuestion(body):validateRequest(body);
       if(active.has(userId)||recent.has(userId)||active.size>=3) throw new VideoError(429,'Please wait before starting another video.');
       active.add(userId); acquired=true;
+      if(isLecture)return respond(200,await searchLecture(input,userId));
       const response=await requestGemini(input,config.geminiKey,fetcher,retryOptions);
       if(!response.ok) throw await safeProviderError(response,input.kind);
       const result=await response.json(); const candidate=result?.candidates?.[0];
@@ -290,7 +297,7 @@ export function createHandler(config, fetcher=fetch, retryOptions) {
         validateResult(parsed,input.seconds,input.startSeconds);
       return respond(200,{...output,model:MODEL,analysisSeconds:input.seconds,startSeconds:input.startSeconds,sourceKind:input.kind,sourceUrl:input.kind==='youtube'?input.url:null});
     } catch(err) {
-      if(err instanceof VideoError) return respond(err.status,{error:err.message});
+      if(err instanceof VideoError || err instanceof RequestError) return respond(err.status,{error:err.message});
       const timedOut=err?.name==='TimeoutError'||err?.name==='AbortError';
       return respond(timedOut?504:502,{error:timedOut?'Gemini processing timed out. Try a shorter chapter.':'Video processing could not complete. Try again.'});
     } finally {

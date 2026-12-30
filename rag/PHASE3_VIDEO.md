@@ -271,3 +271,75 @@ Automated tests simulate chapter generation, wrong-source rejection,
 nonoverlap, cooldown, pause/resume, quota protection, incomplete
 coverage and retry without calling Gemini. Live multi-chapter queue
 testing on the student's local backend remains required.
+
+## Phase 3.6 — lecture-wide note RAG (local preview)
+
+Phase 3.5's second manual batch succeeded on the student's Mac:
+0:00–1:00, two 30-second ready chapters, zero failed windows,
+seven notes and three combined quiz questions. The earlier four-window
+batch failed and long-lecture reliability remains an acceptance item.
+
+The new **Ask the lecture** panel searches across ready chapter packs in
+the current full-lecture batch. Opening a saved/manual YouTube chapter
+also exposes the panel for available saved and session chapters belonging
+to that same canonical video. Exact duplicate windows prefer the latest
+session version. Up to 60 available windows are searchable; other videos,
+uploaded clips, failed and missing windows are not included.
+
+This is RAG over AI-generated notes, not a verified transcript or direct
+video embedding pipeline. The browser sends the selected source URL,
+chapter summaries/notes, and question to the authenticated local
+video-learning function (action lecture_ask). The function sends text
+only to Gemini, using the existing gemini-embedding-2 768-dimensional
+model and the asymmetric retrieval prefixes documented at
+https://ai.google.dev/gemini-api/docs/embeddings. A cold search requests
+separate chapter vectors plus the query in one batchEmbedContents call,
+then normalizes them and retrieves at most five chapters by cosine
+similarity with a small lexical overlap boost. The existing
+gemini-3.5-flash-lite generation model receives only notes from retrieved
+chapters and the question. Its answers must cite an actual note ID and
+exact excerpt; the server attaches the existing estimated timestamp
+and the browser revalidates source identity, timestamp and excerpt.
+This prevents fabricated citation IDs/quotes from being displayed, but
+does not guarantee that claims are semantically correct or timestamps
+match the video. Insufficient or invalid evidence fails closed.
+
+A bounded, best-effort in-memory index (eight entries, 15-minute TTL)
+is scoped to the Auth-verified user and exact source, notes and embedding
+model. A cache hit embeds only the new question. Cold starts, restarts,
+worker eviction and note changes may require reindexing. No persistent
+vector or conversation table is created; lecture questions are independent
+and the answer is temporary. The original single-chapter chat and PDF RAG
+remain unchanged. Both study and retrieval actions share the existing
+local-only access gates and cooldown; no automatic extra retries for the
+new action. Embedding batches can still consume quota, especially for
+long lectures. No production changes, migrations, API key changes or
+new dependencies are required.
+
+### Local acceptance test
+- Stop the frontend and Edge serve (Ctrl+C in their own terminals).
+- In the detached preview worktree fetch and switch to the feature branch:
+  `git fetch origin && git switch --detach origin/feature/rag-foundation`.
+- Restart `supabase functions serve --env-file supabase/.env.local` and,
+  in another terminal from the same folder, `node rag/local_frontend.mjs`.
+  Keep Docker running. No database reset or schema changes.
+- Generate 0:00–1:00 with 30-second chapters from the same authorized
+  educational video used for the successful Phase 3.5 test. Wait at least
+  11 seconds after completion. Ask how AI evolved from chatbots to agents.
+  Review the answer and click its timestamp, checking the cited note and
+  original video. The panel must search only the two ready chapters.
+- Wait at least 11 seconds, ask a second relevant question and observe
+  the cache indicator (cache reuse is not guaranteed across workers).
+  Then ask an unrelated question in a separate request; it should report
+  insufficient evidence rather than claim knowledge from the lecture.
+- Save a ready chapter and reopen it from the library. Test the same
+  panel with available chapters from that video without regenerating it.
+- If Gemini reports quota/access/network errors, stop and report the
+  exact safe message; do not repeatedly retry or change production keys.
+
+Automated Node tests use mocked Gemini HTTP responses and Auth, including
+dimension/count validation, cold/warm index, user/source isolation,
+citation integrity, ranking, auth/production guard, cooldown and browser
+validation. Real Gemini batch embedding, Edge runtime and UI acceptance
+remain to be verified locally on the student's Mac. No latency benchmark
+or broad accuracy claim is made.

@@ -1,3 +1,5 @@
+import { parseLectureReply } from './videoRag';
+import type { LectureSource, LectureReply } from './videoRag';
 import { supabase } from './supabase';
 import { isCanonicalYoutube, MAX_LECTURE_SECONDS, MAX_YOUTUBE_SECONDS } from './videoChapters';
 import { parseVideoChatReply, MAX_VIDEO_QUESTION } from './videoChat';
@@ -94,4 +96,11 @@ export async function askVideoChapter(chapter:VideoPack,question:string,
   const data=await invokeVideo({action:'ask',kind:'youtube',url:chapter.sourceUrl,
     startSeconds:chapter.startSeconds,seconds:chapter.analysisSeconds,question:clean,history:history.slice(-3)});
   return parseVideoChatReply(data,chapter);
+}
+
+export async function askLecture(source:LectureSource,question:string):Promise<LectureReply> {
+  const clean=question.trim();
+  if(!clean||clean.length>500)throw new Error('Enter a question of up to 500 characters.');
+  const data=await invokeVideo({action:'lecture_ask',...source,question:clean});
+  return parseLectureReply(data,source);
 }

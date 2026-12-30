@@ -6,15 +6,19 @@ import type {VideoPack} from '../lib/videoLearning';
 import {time,timestampLink} from '../lib/videoChapters';
 import {lectureProgress,lectureQuiz,planLecture,runLectureBatch,MAX_LECTURE_CHAPTERS} from '../lib/videoLecture';
 import type {LectureRow} from '../lib/videoLecture';
+import {lectureSource} from '../lib/videoRag';
+import LectureRagPanel from './LectureRagPanel';
 type Props={hidden:boolean;disabled:boolean;onRunningChange:(running:boolean)=>void;onOpenChapter:(pack:VideoPack)=>void};
 const labels={queued:'Waiting',processing:'Analyzing…',ready:'Ready',insufficient_content:'No usable content',failed:'Failed'};
-export default function VideoLecture({hidden,disabled,onRunningChange,onOpenChapter}:Props){
+export default function VideoLecture({hidden,disabled:externalDisabled,onRunningChange,onOpenChapter}:Props){
   const [url,setUrl]=useState('');
   const [start,setStart]=useState('0:00');
   const [end,setEnd]=useState('2:00');
   const [segment,setSegment]=useState(30);
   const [rows,setRows]=useState<LectureRow[]>([]);
   const [running,setRunning]=useState(false);
+  const [ragBusy,setRagBusy]=useState(false);
+  const disabled=externalDisabled||ragBusy;
   const [pausing,setPausing]=useState(false);
   const [notice,setNotice]=useState('');
   const [error,setError]=useState('');
@@ -26,6 +30,7 @@ export default function VideoLecture({hidden,disabled,onRunningChange,onOpenChap
     return()=>{mounted.current=false;controller.current?.abort();};
   },[]);
   const p=lectureProgress(rows);
+  const source=lectureSource(rows[0]?.window.url,rows.flatMap(r=>r.status==='ready'&&r.pack?[r.pack]:[]));
   const quiz=lectureQuiz(rows);
   const answered=quiz.filter(q=>choices[q.key]!==undefined).length;
   const correct=quiz.filter(q=>choices[q.key]===q.answerIndex).length;
@@ -114,6 +119,7 @@ export default function VideoLecture({hidden,disabled,onRunningChange,onOpenChap
           <ol className="video-notes">{row.pack.notes.map((note,j)=><li key={j}><a className="video-timestamp" href={timestampLink(row.window.url,note.second)!} target="_blank" rel="noopener noreferrer"><Clock size={13}/>{time(note.second)} <ExternalLink size={12}/></a><p>{note.text}</p></li>)}</ol>
         </details>:null)}
       </div>}
+      {source&&<LectureRagPanel key={JSON.stringify(source)} source={source} scope="batch" disabled={hidden||externalDisabled||running} onRunningChange={busy=>{setRagBusy(busy);onRunningChange(busy);}}/>}
       {quiz.length>0&&<div className="lecture-overview">
         <h3><ListChecks size={19}/> Combined lecture quiz</h3>
         <p className="video-hint">{answered}/{quiz.length} answered · {correct} correct. Questions are drawn from ready chapters only. Combined quiz answers are temporary; open individual chapters to save their own progress.</p>

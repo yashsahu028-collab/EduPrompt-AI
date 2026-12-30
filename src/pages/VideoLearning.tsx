@@ -10,6 +10,8 @@ import { listSavedChapters, saveChapter, removeSavedChapter } from '../lib/video
 import type { SavedVideoChapter } from '../lib/videoStorageData';
 import { useAuth } from './AuthContext';
 import VideoLecture from './VideoLecture';
+import LectureRagPanel from './LectureRagPanel';
+import {lectureSource} from '../lib/videoRag';
 import './VideoLearning.css';
 
 export default function VideoLearning() {
@@ -40,7 +42,9 @@ function VideoWorkspace({userId}:{userId:string}) {
   const [sessionChoices,setSessionChoices]=useState<Record<string,Record<number,number>>>({});
   const [lectureMode,setLectureMode]=useState(false);
   const [lectureRunning,setLectureRunning]=useState(false);
-  const locked=busy||askBusy||storageBusy||lectureRunning;
+  const [libraryRagBusy,setLibraryRagBusy]=useState(false);
+  const locked=busy||askBusy||storageBusy||lectureRunning||libraryRagBusy;
+  const librarySource=lectureSource(pack?.sourceUrl,[...savedChapters.slice().reverse().map(r=>r.pack),...chapters,...(pack?[pack]:[])]);
   const activeChapterKey=pack?.sourceKind==='youtube'?chapterKey(pack):'';
   const activeTurns=activeChapterKey?chats[activeChapterKey]??[]:[];
   const threadRef=useRef<HTMLDivElement|null>(null);
@@ -160,7 +164,7 @@ function VideoWorkspace({userId}:{userId:string}) {
           <Button type="button" variant={kind==='file'&&!lectureMode?'primary':'secondary'} disabled={locked} aria-pressed={kind==='file'&&!lectureMode} onClick={()=>choose('file')}><FileVideo size={17}/> Upload video</Button>
           <Button type="button" variant={lectureMode?'primary':'secondary'} disabled={locked} aria-pressed={lectureMode} onClick={()=>{setLectureMode(true);setKind('youtube');setError('');}}><Layers size={17}/> Full lecture</Button>
         </div>
-        <VideoLecture hidden={!lectureMode} disabled={busy||askBusy||storageBusy} onRunningChange={setLectureRunning} onOpenChapter={openLectureChapter}/>
+        <VideoLecture hidden={!lectureMode} disabled={busy||askBusy||storageBusy||libraryRagBusy} onRunningChange={setLectureRunning} onOpenChapter={openLectureChapter}/>
         {!lectureMode&&<form id="video-study-form" onSubmit={e=>{e.preventDefault();void generate();}}>
           {kind==='youtube'?<><Field label="Public YouTube video URL">
             <input type="url" required placeholder="https://www.youtube.com/watch?v=…" value={url} onChange={e=>setUrl(e.target.value)} disabled={locked}/>
@@ -212,6 +216,9 @@ function VideoWorkspace({userId}:{userId:string}) {
         </div>
         {next&&<Button type="button" variant="secondary" disabled={locked} onClick={scheduleNext}>Prepare next chapter <ChevronRight size={16}/></Button>}
         <p className="video-hint">Ranges are requested windows, not confirmed video duration. Up to 24 chapters from one video stay in this session. Saved chapters can be reopened from your library.</p>
+      </Card>}
+      {!lectureMode&&kind==='youtube'&&librarySource&&<Card className="video-result">
+        <LectureRagPanel key={JSON.stringify(librarySource)} source={librarySource} scope="library" disabled={busy||askBusy||storageBusy||storageLoading||lectureRunning} onRunningChange={setLibraryRagBusy}/>
       </Card>}
       {!lectureMode&&!pack&&!busy&&!error&&<Card className="video-empty"><Video size={36}/><h3>Your study pack will appear here</h3><p>Choose a video and generate study material.</p></Card>}
       {pack?.status==='ready'&&<>
