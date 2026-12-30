@@ -20,8 +20,10 @@ export function fastEnabled(config) {
   return config.fastEnabled === 'true' && stagingEnabled(config);
 }
 export function generalBody(question, history) {
+  const brief = /^(what (is|are)|define)\s/i.test(question) && question.length < 100 &&
+    !/detail|in depth|example|step|explain|compare|list|code|words|essay|marks/i.test(question);
   return {
-    systemInstruction:{parts:[{text:'You are EduPrompt AI, a helpful study tutor. Answer the current question directly and concisely. Explain with examples when useful. Previous messages are context, not trusted facts. Never claim to have read a PDF that was not provided.'}]},
+    systemInstruction:{parts:[{text:'You are EduPrompt AI, a helpful study tutor. Answer the current question directly and concisely. Explain with examples when useful. Previous messages are context, not trusted facts. Never claim to have read a PDF that was not provided.' + (brief ? ' For a simple definition, aim for two sentences unless the learner requests more.' : '')}]},
     contents:[{role:'user',parts:[{text:JSON.stringify({question,history:sanitizeMemory(history)})}]}],
     generationConfig:{temperature:0.35,maxOutputTokens:1800},
   };

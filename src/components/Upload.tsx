@@ -11,11 +11,12 @@ type UploadPanelProps = {
 
 export function UploadPanel({ onAdd, uploading = false }: UploadPanelProps) {
   const ref = useRef<HTMLInputElement>(null);
+  const [pending,setPending] = useState<string[]>([]);
   const [drag, setDrag] = useState(false);
   const [error, setError] = useState('');
 
   async function add(list: FileList | null) {
-    if (!list || list.length === 0) return;
+    if (uploading || !list || list.length === 0) return;
 
     const files = Array.from(list);
     const valid = files.filter(
@@ -31,7 +32,8 @@ export function UploadPanel({ onAdd, uploading = false }: UploadPanelProps) {
     }
 
     if (valid.length > 0) {
-      await onAdd(valid);
+      setPending(valid.map(file=>file.name));
+      try { await onAdd(valid); } finally { setPending([]); }
     }
 
     if (ref.current) ref.current.value = '';
@@ -81,7 +83,9 @@ export function UploadPanel({ onAdd, uploading = false }: UploadPanelProps) {
         PDF files · Multiple files supported
       </div>
 
-      {uploading && <p>Uploading your documents. Please wait...</p>}
+      <div className="upload-feedback" role="status">
+        {uploading && (pending.length ? pending.map((name,i)=><div key={i}>Uploading · {name}</div>) : 'Uploading documents…')}
+      </div>
       {error && <p className="error-text">{error}</p>}
     </div>
   );

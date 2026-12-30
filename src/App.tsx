@@ -1,27 +1,26 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 
+import { Skeleton } from './components/Skeleton';
 import { AppLayout } from './components/Layout';
 import { DocumentProvider } from './pages/Documents';
 
-import Landing from './pages/Landing';
-import Auth from './pages/Auth';
-import Dashboard from './pages/Dashboard';
+const Landing = lazy(() => import('./pages/Landing'));
+const Auth = lazy(() => import('./pages/Auth'));
+const Dashboard = lazy(() => import('./pages/Dashboard'));
 import Documents from './pages/Documents';
-import Chat from './pages/Chat';
-import LegacyChat from './pages/LegacyChat';
+const Chat = lazy(() => import('./pages/Chat'));
+const LegacyChat = lazy(() => import('./pages/LegacyChat'));
 import { ragPreviewEnabled } from './lib/ai';
 import { videoPreviewEnabled } from './lib/videoLearning';
 
-import {
-  Summarizer,
-  QuizGenerator,
-  StudyNotes,
-} from './pages/Tools';
+const Summarizer = lazy(() => import('./pages/Tools').then(m => ({default:m.Summarizer})));
+const QuizGenerator = lazy(() => import('./pages/Tools').then(m => ({default:m.QuizGenerator})));
+const StudyNotes = lazy(() => import('./pages/Tools').then(m => ({default:m.StudyNotes})));
 
-import Quiz from './pages/Quiz';
-import History from './pages/History';
-import Settings from './pages/Settings';
+const Quiz = lazy(() => import('./pages/Quiz'));
+const History = lazy(() => import('./pages/History'));
+const Settings = lazy(() => import('./pages/Settings'));
 
 import { AuthProvider, useAuth } from './pages/AuthContext';
 import {
@@ -65,7 +64,7 @@ function VideoEntry() {
   const {videoBetaEnabled,videoBetaLoading}=useAuth();
   if(videoBetaLoading)return <p>Checking Video Learning access…</p>;
   if(!videoPreviewEnabled&&!videoBetaEnabled)return <Navigate to="/dashboard" replace/>;
-  return <Suspense fallback={<p>Loading video learning…</p>}><VideoLearning /></Suspense>;
+  return <Suspense fallback={<Skeleton label="Loading video learning" />}><VideoLearning /></Suspense>;
 }
 
 export default function App() {
@@ -74,7 +73,7 @@ export default function App() {
       <DocumentProvider>
         <ThemeInitializer />
 
-        <Routes>
+        <Suspense fallback={<Skeleton />}><Routes>
           {/* Public home page */}
           <Route path="/" element={<Landing />} />
 
@@ -108,7 +107,7 @@ export default function App() {
 
           {/* Unknown routes */}
           <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
+        </Routes></Suspense>
       </DocumentProvider>
     </AuthProvider>
   );
