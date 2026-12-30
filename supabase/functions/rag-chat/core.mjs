@@ -268,7 +268,7 @@ const headers = { 'Access-Control-Allow-Origin': '*',
   'Content-Type': 'application/json' };
 const json = (value, status=200) => new Response(JSON.stringify(value), { status, headers });
 
-async function readBody(req) {
+export async function readBody(req) {
   const contentLength = Number(req.headers.get('content-length') || '0');
   if (contentLength > MAX_BODY_BYTES) throw new RequestError(413, 'Request is too large.');
   if (!req.body) throw new RequestError(400, 'Request body is missing.');

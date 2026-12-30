@@ -2,10 +2,13 @@
 import { supabase } from './supabase';
 import { isRagPreviewEnabled, legacyMemoryPrompt, parseRagReply, scopedMemory, previousEvidence } from './ragChat';
 import type { ChatMessage, StudyReply } from './ragChat';
+import { consumeFastStream } from './fastChat';
+import type { FastUpdates } from './fastChat';
 
 export async function askGemini(
   prompt: string,
-  documentId?: string
+  documentId?: string,
+  signal?: AbortSignal
 ): Promise<string> {
   if (!supabase) {
     throw new Error('Supabase is not configured.');
@@ -21,6 +24,7 @@ export async function askGemini(
   }
 
   const { data, error } = await supabase.functions.invoke('gemini-ai', {
+    ...(signal ? { signal } : {}),
     body: {
       prompt,
       documentId: documentId || null,
@@ -49,13 +53,48 @@ export const ragPreviewEnabled = isRagPreviewEnabled(
   import.meta.env.VITE_SUPABASE_URL,
 );
 
-export async function askStudyChat(question: string, documentId: string | null, messages: ChatMessage[]): Promise<StudyReply> {
+export const fastChatEnabled = ragPreviewEnabled && import.meta.env.VITE_ENABLE_FAST_CHAT === 'true';
+
+export async function askStudyChat(question: string, documentId: string | null, messages: ChatMessage[], updates: FastUpdates = {}): Promise<StudyReply> {
   const history = ragPreviewEnabled ? scopedMemory(messages, documentId) : [];
-  const legacy = async (fallback?: 'not_indexed'): Promise<StudyReply> => ({
-    answer: await askGemini(legacyMemoryPrompt(question, history), documentId || undefined),
+  const legacy = async (fallback?: 'not_indexed', signal?: AbortSignal): Promise<StudyReply> => ({
+    answer: await askGemini(legacyMemoryPrompt(question, history), documentId || undefined, signal),
     mode: documentId ? 'legacy' : 'general',
     status: 'answered', citations: [], ...(fallback ? { fallback } : {}),
   });
+  if (fastChatEnabled) {
+    if (!supabase) throw new Error('Supabase is not configured.');
+    const {data:{session},error}=await supabase.auth.getSession();
+    if(error||!session) throw new Error('Please log in before using AI features.');
+    const started=performance.now();
+    const deadline=new AbortController();
+    const timer=setTimeout(()=>deadline.abort(),75_000);
+    const cancel=()=>deadline.abort();
+    if(updates.signal?.aborted) cancel();
+    updates.signal?.addEventListener('abort',cancel,{once:true});
+    try {
+      const response=await fetch(import.meta.env.VITE_SUPABASE_URL+'/functions/v1/fast-chat',{
+        method:'POST',redirect:'error',signal:deadline.signal,
+        headers:{'Content-Type':'application/json','Accept':'text/event-stream',
+          apikey:import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY,Authorization:'Bearer '+session.access_token},
+        body:JSON.stringify({question,documentId,history,previousEvidence:documentId?previousEvidence(messages,documentId):[]}),
+      });
+      const result=await consumeFastStream(response,documentId,updates,()=>performance.now(),started);
+      if(result!=='fallback_required') return result;
+      // Preserve the old, explicitly labelled full-PDF path only when the
+      // backend confirmed ownership and reported a missing index.
+      updates.onStage?.('fallback');
+      const reply=await legacy('not_indexed',deadline.signal);
+      const totalMs=Math.round(performance.now()-started);
+      updates.onTiming?.({totalMs,firstTextMs:totalMs});
+      return reply;
+    } catch(err) {
+      if(deadline.signal.aborted) throw new Error('AI request timed out or was cancelled. Please try again.');
+      throw err;
+    } finally {
+      clearTimeout(timer);updates.signal?.removeEventListener('abort',cancel);
+    }
+  }
   if (!ragPreviewEnabled || !documentId) return legacy();
   if (!supabase) throw new Error('Supabase is not configured.');
   const { data: { session }, error: sessionError } = await supabase.auth.getSession();
