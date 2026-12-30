@@ -16,7 +16,9 @@ import { Notice } from '../components/ui';
 import { useDocuments } from './Documents';
 import { useAuth } from './AuthContext';
 import { supabase } from '../lib/supabase';
-import { askStudyChat, ragPreviewEnabled } from '../lib/ai';
+import { askStudyChat, ragPreviewEnabled, fastChatEnabled } from '../lib/ai';
+import { fastStages } from '../lib/fastChat';
+import type { FastStage } from '../lib/fastChat';
 import { restoreMessages } from '../lib/ragChat';
 import type { ChatMessage as Message } from '../lib/ragChat';
 import './rag-chat.css';
@@ -56,6 +58,16 @@ export default function Chat() {
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
   const [loadingHistory, setLoadingHistory] = useState(true);
   const handledLocation = useRef<string | null>(null);
+  const activeRequest = useRef<AbortController | null>(null);
+  const [streamText, setStreamText] = useState('');
+  const [stage, setStage] = useState<FastStage>('authenticating');
+  const [timing, setTiming] = useState<{totalMs:number;firstTextMs:number|null}|null>(null);
+  const bottom = useRef<HTMLDivElement>(null);
+  useEffect(() => () => { activeRequest.current?.abort(); }, [user?.id]);
+  useEffect(() => {
+    if (fastChatEnabled && loading) bottom.current?.scrollIntoView({block:'nearest'});
+  }, [streamText, messages, loading]);
+
 
   const loadConversations = useCallback(async () => {
     if (!supabase || !user) {
@@ -156,7 +168,7 @@ export default function Chat() {
   async function send() {
     const question = text.trim();
 
-    if (!question || loading) return;
+    if (!question || loading || activeRequest.current) return;
 
     if (ragPreviewEnabled && question.length > 2000) {
       setError('Please enter a question of up to 2,000 characters.');
@@ -171,13 +183,26 @@ export default function Chat() {
     setSaveNotice('');
     setMessages(nextUserMessages);
     setLoading(true);
+    setStage('authenticating');
+    setStreamText('');
+    setTiming(null);
+    const controller = new AbortController();
+    activeRequest.current = controller;
 
     const title = activeConversationId
       ? conversations.find(item => item.id === activeConversationId)?.title || getTitle(question)
       : getTitle(question);
 
     try {
-      const reply = await askStudyChat(question, documentId, messages);
+      const reply = await askStudyChat(question, documentId, messages, {
+        signal:controller.signal,
+        onStage:next=>{if(!controller.signal.aborted)setStage(next);},
+        onDelta:delta=>{if(!controller.signal.aborted)setStreamText(previous=>previous+delta);},
+        onTiming:next=>{if(!controller.signal.aborted)setTiming(next);},
+      });
+      if(controller.signal.aborted) throw new Error('AI request cancelled.');
+      setStreamText('');
+      setStage('saving');
       const nextMessages: Message[] = [
         ...nextUserMessages,
         { role: 'assistant', content: reply.answer, documentId, mode: reply.mode,
@@ -197,6 +222,8 @@ export default function Chat() {
         );
       }
     } catch (err) {
+      setStreamText('');
+      setTiming(null);
       setMessages(messages);
       setText(question);
       setError(
@@ -205,6 +232,7 @@ export default function Chat() {
           : 'Unable to get an AI response. Please try again.'
       );
     } finally {
+      activeRequest.current = null;
       setLoading(false);
     }
   }
@@ -213,6 +241,7 @@ export default function Chat() {
     if (loading) return;
     setActiveConversationId(null);
     setMessages([]);
+    setTiming(null);
     setError('');
     setSaveNotice('');
     setText('');
@@ -223,6 +252,7 @@ export default function Chat() {
     setActiveConversationId(conversation.id);
     const restored = restoreMessages(conversation.messages);
     setMessages(restored);
+    setTiming(null);
     setSelected(restored[restored.length - 1]?.documentId || '');
     setError('');
     setSaveNotice('');
@@ -382,10 +412,12 @@ export default function Chat() {
                 <div className="message assistant">
                   <div className="message-avatar"><Bot size={17} /></div>
                   <div className="message-bubble">
-                    Reading your question and preparing an answer...
+                    <div className="rag-message-text" role={streamText ? undefined : "status"}>{fastChatEnabled ? (streamText || fastStages[stage]) : 'Reading your question and preparing an answer...'}</div>
+                    {fastChatEnabled && stage!=='saving' && <button className="btn btn-secondary" type="button" onClick={()=>activeRequest.current?.abort()} title="Cancel response" aria-label="Cancel response">Stop</button>}
                   </div>
                 </div>
               )}
+              <div ref={bottom} />
             </div>
           )}
         </div>
@@ -393,6 +425,7 @@ export default function Chat() {
         <div className="chat-composer-wrap">
           {error && <Notice>{error}</Notice>}
           {saveNotice && <Notice>{saveNotice}</Notice>}
+          {fastChatEnabled && timing && !loading && <p className="composer-foot">Response {(timing.totalMs/1000).toFixed(1)}s · First text {timing.firstTextMs===null?'—':(timing.firstTextMs/1000).toFixed(1)+'s'}</p>}
 
           {selected && (
             <p className="composer-foot">
