@@ -417,10 +417,18 @@ button.history-row:hover {background:var(--surface-raised);}
 .auth-side {background:linear-gradient(145deg,#22264c,#403378 57%,#543c83);}
 .auth-promo > p,.auth-quote,.auth-back {color:#e6e1fa;font-size:13px;}
 .auth-promo h2 {color:#fff;}
+.auth-glow {height:190px;margin-bottom:10px;}
+.auth-book {width:min(260px,100%);height:auto;min-height:84px;padding:16px 18px;border-radius:18px;transform:none;z-index:1;}
+.auth-book .brand {width:100%;justify-content:center;}
+.auth-book .brand-name {white-space:nowrap;}
+.auth-book .brand-tagline {max-width:174px;line-height:1.4;}
+.auth-orbit {pointer-events:none;}
 .input-wrap {background:var(--surface-raised);border-color:var(--control-line);color:var(--muted);height:46px;}
 .input-wrap input {background:transparent;color:var(--ink);font-size:14px;}
 .input-wrap:focus-within {outline:2px solid var(--accent-border);outline-offset:1px;}
-.auth-card .field .input-wrap input {border:0;min-height:initial;padding:0;outline:0;box-shadow:none;background:transparent;}
+.auth-card .auth-form .field .input-wrap > input {border:0;border-radius:0;min-height:0;height:100%;width:0;min-width:0;flex:1;padding:0;outline:0;box-shadow:none;background:transparent;}
+.auth-card .auth-form .field .input-wrap > input:-webkit-autofill { -webkit-text-fill-color:var(--ink);box-shadow:0 0 0 100px var(--surface-raised) inset; }
+.auth-card .input-wrap > svg,.auth-card .password-toggle {flex-shrink:0;}
 @media(max-width:1180px) {
   .app-shell {--sidebar-width:218px;}
   .page-content {padding:24px 22px 38px;}

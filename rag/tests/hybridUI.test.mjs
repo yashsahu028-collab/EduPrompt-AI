@@ -63,3 +63,15 @@ test('responsive and keyboard/reduced-motion styles are present', () => {
   assert.match(source, /max-width:560px/);
   assert.match(read('src/pages/Tools.tsx'), /aria-pressed=\{t\.difficulty === level\}/);
 });
+
+test('login branding is not rotated or squeezed, and input chrome is owned by its wrapper', () => {
+  const rules = {};
+  css.walkRules(r => { rules[r.selector] = Object.fromEntries(r.nodes.filter(n => n.type === 'decl').map(d => [d.prop,d.value])); });
+  assert.equal(rules['.auth-book'].transform, 'none');
+  assert.equal(rules['.auth-book'].width, 'min(260px,100%)');
+  const input = rules['.auth-card .auth-form .field .input-wrap > input'];
+  assert.equal(input.border, '0');
+  assert.equal(input['min-height'], '0');
+  assert.equal(input['box-shadow'], 'none');
+  assert.equal(rules['.input-wrap:focus-within'].outline, '2px solid var(--accent-border)');
+});
