@@ -1,8 +1,11 @@
+import { documentPages } from '../lib/documentPages';
+import { Skeleton } from '../components/Skeleton';
 
 import {
   createContext,
   useContext,
   useEffect,
+  useMemo,
   useState,
   type ReactNode,
 } from 'react';
@@ -44,7 +47,12 @@ function formatDate(date: string) {
   return new Date(date).toLocaleDateString();
 }
 
-export function DocumentProvider({
+export function DocumentProvider({children}:{children:ReactNode}) {
+  const {user}=useAuth();
+  return <OwnerDocuments key={user?.id ?? 'guest'}>{children}</OwnerDocuments>
+}
+
+function OwnerDocuments({
   children,
 }: {
   children: ReactNode;
@@ -59,6 +67,7 @@ export function DocumentProvider({
   // Load the logged-in user's documents
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
 
     async function loadDocuments() {
       if (!supabase || !user) {
@@ -70,37 +79,33 @@ export function DocumentProvider({
       setLoading(true);
       setError('');
 
-      const { data, error: fetchError } = await supabase
-        .from('documents')
-        .select('id, file_name, storage_path, size_bytes, created_at')
-        .eq('user_id', user.id)
-        .order('created_at', { ascending: false });
-
-      if (!active) return;
-
-      if (fetchError) {
-        setError(fetchError.message);
-        setDocs([]);
-      } else {
-        setDocs(
-          (data ?? []).map(item => ({
+      try {
+        const data = await documentPages(supabase,user.id,controller.signal);
+        if (!active) return;
+        const loaded: DocumentItem[] = data.map(item => ({
             id: item.id,
             name: item.file_name,
             size: formatSize(Number(item.size_bytes ?? 0)),
             status: 'Ready' as const,
             date: formatDate(item.created_at),
             storagePath: item.storage_path ?? undefined,
-          }))
-        );
+          }));
+        setDocs(previous => {
+          const added = new Set(previous.map(doc => doc.id));
+          return [...previous, ...loaded.filter(doc => !added.has(doc.id))];
+        });
+      } catch (err) {
+        if (!active) return;
+        setError(err instanceof Error ? err.message : 'Unable to load documents.');
       }
-
       setLoading(false);
     }
 
-    void loadDocuments();
+    queueMicrotask(() => { if(active) void loadDocuments(); });
 
     return () => {
       active = false;
+      controller.abort();
     };
   }, [user?.id]);
 
@@ -160,7 +165,7 @@ export function DocumentProvider({
           storagePath: data.storage_path,
         };
 
-        setDocs(previous => [newDocument, ...previous]);
+        setDocs(previous => [newDocument, ...previous.filter(row => row.id !== newDocument.id)]);
       }
     } catch (uploadError) {
       setError(
@@ -246,9 +251,17 @@ export default function Documents() {
   const [query, setQuery] = useState('');
   const nav = useNavigate();
 
-  const filtered = docs.filter(document =>
-    document.name.toLowerCase().includes(query.toLowerCase())
-  );
+  const [search,setSearch] = useState('');
+  const [alphabetical,setAlphabetical] = useState(false);
+  const [visible,setVisible] = useState(10);
+  useEffect(()=>{
+    const timer=setTimeout(()=>{setSearch(query.trim().toLowerCase());setVisible(10)},query ? 250 : 0);
+    return ()=>clearTimeout(timer);
+  },[query]);
+  const filtered=useMemo(()=>{
+    const matches=docs.filter(doc=>doc.name.toLowerCase().includes(search));
+    return alphabetical ? matches.sort((a,b)=>a.name.localeCompare(b.name)) : matches;
+  },[docs,search,alphabetical]);
 
   return (
     <>
@@ -283,7 +296,8 @@ export default function Documents() {
               <p>Manage and explore your uploaded files.</p>
             </div>
 
-            <button className="icon-btn" type="button">
+            <button className="btn btn-secondary btn-sm" type="button" aria-pressed={alphabetical} onClick={()=>{setAlphabetical(!alphabetical);setVisible(10)}}>
+              {alphabetical ? "A–Z" : "Newest"}
               <SlidersHorizontal size={17} />
             </button>
           </div>
@@ -291,16 +305,16 @@ export default function Documents() {
           <div className="search-box">
             <Search size={17} />
             <input
-              value={query}
+              aria-label="Search documents" value={query}
               onChange={event => setQuery(event.target.value)}
               placeholder="Search documents..."
             />
           </div>
 
           {loading ? (
-            <p>Loading your documents...</p>
+            <Skeleton label="Loading documents" />
           ) : filtered.length > 0 ? (
-            filtered.map(document => (
+            filtered.slice(0,visible).map(document => (
               <div className="doc-list-item" key={document.id}>
                 <DocumentRow
                   doc={document}
@@ -336,11 +350,12 @@ export default function Documents() {
             <EmptyState
               icon={FileText}
               title={
-                query ? 'No matching documents' : 'No documents uploaded yet'
+                search ? 'No matching documents' : 'No documents uploaded yet'
               }
-              description="Upload a PDF to get started with your study library."
+              description={search ? "Try another filename or clear your search." : "Upload a PDF to get started with your study library."}
             />
           )}
+          {!loading && filtered.length > visible && <button className="btn btn-secondary" onClick={()=>setVisible(n=>n+10)}>Show more ({filtered.length-visible} remaining)</button>}
         </Card>
       </div>
     </>

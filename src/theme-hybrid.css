@@ -499,3 +499,24 @@ button.history-row:hover {background:var(--surface-raised);}
 @media(prefers-reduced-motion:reduce) {
   .app-shell *, .landing *, .auth-page * {scroll-behavior:auto;transition-duration:0s;animation:none;}
 }
+
+/* Keep space for pending content and honor reduced motion. */
+html { scrollbar-gutter: stable; }
+.edu-skeleton { display:grid; gap:14px; padding:20px; min-height:164px; align-content:center; }
+.edu-skeleton span { height:28px; border-radius:8px; background:var(--surface-hover); }
+.edu-skeleton span:last-child { width:70%; }
+.upload-feedback { min-height:1.5em; overflow-wrap:anywhere; color:var(--muted); }
+.file-info, .doc-list-item, .document-row, .history-row { min-width:0; }
+.file-info b { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+@media (max-width:640px) {
+  .doc-list-item { flex-direction:column; align-items:stretch; }
+  .doc-list-item .document-row { width:100%; }
+  .doc-actions { flex-wrap:wrap; gap:8px; }
+  .history-row { overflow-wrap:anywhere; }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .edu-skeleton span { animation:edu-pulse 1s ease-in-out infinite alternate; }
+  .page-content { animation:edu-enter .15s ease-out; }
+}
+@keyframes edu-pulse { to { opacity:.45; } }
+@keyframes edu-enter { from { opacity:.65; } }

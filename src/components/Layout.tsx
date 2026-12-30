@@ -16,12 +16,16 @@ import {
   Settings as SettingsIcon,
   UserRound,
 } from 'lucide-react'
-import * as Icons from 'lucide-react'
+import { Files, MessageCircle, FileText, ListChecks, NotebookPen, History, Video } from 'lucide-react'
+import { Suspense } from 'react'
+import { Skeleton } from './Skeleton'
 import { navItems as baseNavItems } from '../data'
 import { videoPreviewEnabled } from '../lib/videoLearning'
 import { supabase } from '../lib/supabase'
 
 import { useAuth } from '../pages/AuthContext'
+
+const Icons = { LayoutDashboard, Files, MessageCircle, FileText, ListChecks, NotebookPen, History, Video, Settings: SettingsIcon }
 
 type ProfileMenuUser = {
   name: string
@@ -297,8 +301,8 @@ export function AppLayout() {
           </div>
         </header>
 
-        <div className="page-content">
-          <Outlet />
+        <div className="page-content" key={location.pathname}>
+          <Suspense fallback={<Skeleton />}><Outlet /></Suspense>
         </div>
       </main>
     </div>

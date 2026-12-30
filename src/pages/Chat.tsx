@@ -188,6 +188,8 @@ export default function Chat() {
     setTiming(null);
     const controller = new AbortController();
     activeRequest.current = controller;
+    let frame = 0;
+    let buffered = '';
 
     const title = activeConversationId
       ? conversations.find(item => item.id === activeConversationId)?.title || getTitle(question)
@@ -197,10 +199,18 @@ export default function Chat() {
       const reply = await askStudyChat(question, documentId, messages, {
         signal:controller.signal,
         onStage:next=>{if(!controller.signal.aborted)setStage(next);},
-        onDelta:delta=>{if(!controller.signal.aborted)setStreamText(previous=>previous+delta);},
+        onDelta: delta => {
+          if (controller.signal.aborted) return;
+          buffered += delta;
+          if (!frame) frame = requestAnimationFrame(() => {
+            frame = 0;
+            if (!controller.signal.aborted) setStreamText(buffered);
+          });
+        },
         onTiming:next=>{if(!controller.signal.aborted)setTiming(next);},
       });
       if(controller.signal.aborted) throw new Error('AI request cancelled.');
+      cancelAnimationFrame(frame);
       setStreamText('');
       setStage('saving');
       const nextMessages: Message[] = [
@@ -222,6 +232,7 @@ export default function Chat() {
         );
       }
     } catch (err) {
+      cancelAnimationFrame(frame);
       setStreamText('');
       setTiming(null);
       setMessages(messages);

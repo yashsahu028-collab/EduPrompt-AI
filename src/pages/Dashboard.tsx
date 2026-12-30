@@ -1,3 +1,4 @@
+import { Skeleton } from '../components/Skeleton'
 import { previewDashboard } from '../lib/dashboard'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -44,7 +45,7 @@ type QuizPerformance = {
 
 export default function Dashboard() {
   const nav = useNavigate()
-  const { docs, add } = useDocuments()
+  const { docs, add, uploading, loading: loadingDocs, error: uploadError } = useDocuments()
   const { user } = useAuth()
 
   const [studentName, setStudentName] = useState('Student')
@@ -267,7 +268,7 @@ export default function Dashboard() {
       <div className="stats-grid">
         <Card>
           <div className="stat-top"><span className="stat-icon blue"><FileText /></span><span className="stat-trend">Your library</span></div>
-          <strong>{docs.length}</strong>
+          <strong>{loadingDocs ? '…' : docs.length}</strong>
           <span className="stat-label">Total documents</span>
         </Card>
         <Card>
@@ -293,7 +294,8 @@ export default function Dashboard() {
             <div><h3>Upload study material</h3><p>Start with a PDF from your course.</p></div>
             <span className="subtle-icon"><UploadCloud /></span>
           </div>
-          <UploadPanel onAdd={add} />
+          <UploadPanel onAdd={add} uploading={uploading} />
+          {uploadError && <p role="alert">{uploadError}</p>}
         </Card>
         <Card>
           <div className="card-heading"><div><h3>Quick actions</h3><p>Choose how you want to learn.</p></div></div>
@@ -312,7 +314,7 @@ export default function Dashboard() {
             <div><h3>Recent documents</h3><p>Your latest study materials.</p></div>
             <button className="text-button" onClick={() => nav('/documents')}>View all <ArrowUpRight size={14} /></button>
           </div>
-          {docs.length ? docs.slice(0, 3).map((doc) => <DocumentRow key={doc.id} doc={doc} />) : (
+          {loadingDocs ? <Skeleton label="Loading documents" /> : docs.length ? docs.slice(0, 3).map((doc) => <DocumentRow key={doc.id} doc={doc} />) : (
             <div className="mini-empty">Your uploaded documents will appear here.</div>
           )}
         </Card>
@@ -321,7 +323,7 @@ export default function Dashboard() {
             <div><h3>Study activity</h3><p>Your learning timeline.</p></div>
             <TrendingUp className="muted-icon" />
           </div>
-          {loadingStats ? <div className="mini-empty">Loading your learning activity…</div> : recentActivity.length ? (
+          {loadingStats ? <Skeleton label="Loading your learning activity…" /> : recentActivity.length ? (
             <div className="dashboard-activity-list">
               {recentActivity.map((item) => {
                 const Icon = activityIcons[item.type]
@@ -352,7 +354,7 @@ export default function Dashboard() {
             <div><h3>Weekly study activity</h3><p>Your saved learning actions over the last 7 days.</p></div>
             <TrendingUp className="muted-icon" />
           </div>
-          {loadingStats ? <div className="mini-empty">Loading weekly analytics…</div> : (
+          {loadingStats ? <Skeleton label="Loading weekly analytics…" /> : (
             <div className="weekly-chart" aria-label="Weekly study activity">
               {weeklyActivity.map((day) => {
                 const maxCount = Math.max(1, ...weeklyActivity.map((item) => item.count))
@@ -378,7 +380,7 @@ export default function Dashboard() {
             <div><h3>Quiz performance</h3><p>Your latest completed quizzes.</p></div>
             <Target className="muted-icon" />
           </div>
-          {loadingStats ? <div className="mini-empty">Loading quiz performance…</div> : quizPerformance.length ? (
+          {loadingStats ? <Skeleton label="Loading quiz performance…" /> : quizPerformance.length ? (
             <div className="quiz-performance-list">
               {quizPerformance.map((quiz) => (
                 <div key={quiz.id}>

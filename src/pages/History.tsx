@@ -1,3 +1,4 @@
+import { Skeleton } from '../components/Skeleton';
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { FileText, ListChecks, MessageCircle, Clock3, ArrowUpRight, BookOpen, RefreshCw, AlertCircle } from 'lucide-react';
@@ -83,7 +84,7 @@ export default function History() {
 
       {!user ? (
         <Card><EmptyState icon={MessageCircle} title="Sign in to view your history" description="Your saved study resources are private to your account." action={<button className="text-button" onClick={() => nav('/login')}>Go to login <ArrowUpRight size={14} /></button>} /></Card>
-      ) : (
+      ) : loading && !documents.length && !generatedCount && !chats.length ? <Skeleton label="Loading history" rows={6}/> : (
         <>
           <div className="history-grid">
             <Card>
