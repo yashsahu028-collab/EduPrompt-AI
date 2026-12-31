@@ -12,7 +12,7 @@ type Snapshot = {
   weekly: number[]
 }
 
-export async function previewDashboard(client: SupabaseClient, start: Date, url: string, enabled: string | undefined) {
+async function fetchDashboard(client: SupabaseClient, start: Date, url: string, enabled: string | undefined) {
   if (enabled !== 'true' || url !== 'http://127.0.0.1:54321') return null
   const p_bounds = Array.from({ length: 8 }, (_, i) => {
     const day = new Date(start)
@@ -28,4 +28,18 @@ export async function previewDashboard(client: SupabaseClient, start: Date, url:
   } catch {
     return null
   }
+}
+
+// Share only concurrent reads. Never retain results after settlement or across sessions.
+const pending = new WeakMap<SupabaseClient, Map<string, ReturnType<typeof fetchDashboard>>>()
+export function previewDashboard(client: SupabaseClient, start: Date, url: string, enabled: string | undefined, owner?: string) {
+  if (!owner || enabled !== 'true' || url !== 'http://127.0.0.1:54321') return fetchDashboard(client,start,url,enabled)
+  const key = owner + ':' + start.getTime()
+  const requests = pending.get(client) ?? new Map<string, ReturnType<typeof fetchDashboard>>()
+  pending.set(client,requests)
+  const existing = requests.get(key)
+  if (existing) return existing
+  const request = fetchDashboard(client,start,url,enabled).finally(() => requests.delete(key))
+  requests.set(key,request)
+  return request
 }

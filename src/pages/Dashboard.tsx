@@ -81,7 +81,7 @@ export default function Dashboard() {
       weekStart.setDate(weekStart.getDate() - 6)
       const weekStartISO = weekStart.toISOString()
 
-      const snapshot = await previewDashboard(client, weekStart, import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_ENABLE_DASHBOARD_RPC)
+      const snapshot = await previewDashboard(client, weekStart, import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_ENABLE_DASHBOARD_RPC, currentUser.id)
       if (cancelled) return
 
       const [

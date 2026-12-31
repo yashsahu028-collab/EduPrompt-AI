@@ -1,3 +1,4 @@
+import { requestCache, retryGemini } from './cache.mjs';
 import { createHandler as createRagHandler, RequestError, sanitizeMemory, parseRequest, readBody } from '../rag-chat/core.mjs';
 import { createDependencies, stagingEnabled } from '../rag-chat/http.mjs';
 import { readSse } from '../_shared/chat-sse.mjs';
@@ -70,6 +71,13 @@ export function createFastHandler(config, {fetcher=fetch, dependencyFactory=crea
     let input;
     try {
       const body=await readBody(req);
+      if(body?.action==='cache-health' && config.stageRef==='local-eduprompt') {
+        const deps=dependencyFactory(config,fetcher);
+        if(!(await deps.authenticate(token))?.id) return json({error:'Sign in first.'},401);
+        if(!config.store?.ping) return json({code:'CACHE_DISABLED'},503);
+        if(!await config.store.ping()) return json({code:'REDIS_UNREACHABLE'},503);
+        return json({ready:true,backend:'redis'},200);
+      }
       if(body?.documentId===null && typeof body.question==='string' && body.question.trim() && body.question.trim().length<=2000)
         input={question:body.question.trim(),documentId:null,history:sanitizeMemory(body.history)};
       else input=parseRequest(body);
@@ -83,7 +91,11 @@ export function createFastHandler(config, {fetcher=fetch, dependencyFactory=crea
     req.signal.addEventListener('abort',clientAbort,{once:true});
     const signal=lifetime.signal;
     // Propagate cancellation to every DB and Gemini fetch, including RAG's existing per-operation deadlines.
-    const boundedFetch=(url,init={})=>fetcher(url,{...init,signal:init.signal?AbortSignal.any([signal,init.signal]):signal});
+    const cacheStats={retries:0};
+    const boundedFetch=(url,init={})=>{
+      const options={...init,signal:init.signal?AbortSignal.any([signal,init.signal]):signal};
+      return config.store ? retryGemini(fetcher,url,options,cacheStats) : fetcher(url,options);
+    };
     let firstTextMs=null, closed=false;
     const stream=new ReadableStream({
       start(controller) {
@@ -95,22 +107,29 @@ export function createFastHandler(config, {fetcher=fetch, dependencyFactory=crea
           try {return await fn();}
           finally {timings[name]=(timings[name]??0)+Math.round(now()-start);}
         };
-        const metrics=()=>({mode,totalMs:Math.round(now()-started),firstTextMs,stagesMs:{...timings}});
+        const metrics=()=>({mode,totalMs:Math.round(now()-started),firstTextMs,stagesMs:{...timings},...(config.store?{cache:{...cacheStats,backend:config.store.backend??'memory'}}:{})});
         const run=async()=>{
           let outcome='error';
-          let errorStatus;
+          let errorStatus, cache;
           try {
             const deps=dependencyFactory(config,boundedFetch);
             send('progress',{stage:'authenticating'});
+            const authenticate=async token=>{
+              const session=await deps.authenticate(token);
+              if(session && config.store) cache=await time('limit',()=>requestCache(config.store,session.id,input,MODEL,cacheStats,signal));
+              return session;
+            };
             let reply;
             if(mode==='general') {
-              const session=await time('auth',()=>deps.authenticate(token));
+              const session=await time('auth',()=>authenticate(token));
               if(!session) throw new RequestError(401,'Your session is invalid. Please sign in again.');
               send('progress',{stage:'generating'});
-              reply=await time('generation',()=>streamGeneral(input,config.geminiKey,boundedFetch,signal,delta=>{
+              const emit=delta=>{
                 if(firstTextMs===null) firstTextMs=Math.round(now()-started);
                 send('delta',{text:delta});
-              }));
+              };
+              const run=()=>streamGeneral(input,config.geminiKey,boundedFetch,signal,emit);
+              reply=await time('generation',()=>cache ? cache.general(generalBody(input.question,input.history),run,emit) : run());
             } else {
               // Do not stream unverified model JSON or claims. Reuse the same
               // ownership checks, retrieval and citation validation as Phase 2.
@@ -119,11 +138,11 @@ export function createFastHandler(config, {fetcher=fetch, dependencyFactory=crea
                 return time(name,()=>fn(...args));
               };
               const ragDeps={...deps,
-                authenticate:wrap('auth',null,deps.authenticate),
+                authenticate:wrap('auth',null,authenticate),
                 getDocument:wrap('document','checking_document',deps.getDocument),
-                embed:wrap('embedding','retrieving',deps.embed),
+                embed:wrap('embedding','retrieving',text=>cache?cache.embedding(text,deps.embed):deps.embed(text)),
                 retrieve:wrap('vector',null,deps.retrieve),
-                generate:wrap('generation','validating_answer',deps.generate)};
+                generate:wrap('generation','validating_answer',body=>cache?cache.generate(body,deps.generate):deps.generate(body))};
               if(deps.keywordSearch) ragDeps.keywordSearch=wrap('keyword',null,deps.keywordSearch);
               if(deps.getCitationChunks) ragDeps.getCitationChunks=wrap('citation_lookup','retrieving',deps.getCitationChunks);
               const response=await createRagHandler(ragDeps)(new Request(req.url,{method:'POST',headers:{Authorization:token},body:JSON.stringify(input),signal}));
@@ -133,6 +152,12 @@ export function createFastHandler(config, {fetcher=fetch, dependencyFactory=crea
               if(reply.mode==='rag') firstTextMs=Math.round(now()-started);
             }
             if(signal.aborted) throw new RequestError(504,'AI response timed out or was cancelled.');
+            if(cache) {
+              await cache.commit(reply);
+              await cache.release();
+              cache=null;
+              signal.throwIfAborted();
+            }
             outcome='completed';
             send('final',{reply,metrics:metrics()});
           } catch(err) {
@@ -143,6 +168,7 @@ export function createFastHandler(config, {fetcher=fetch, dependencyFactory=crea
               try {controller.enqueue(new TextEncoder().encode('data: '+JSON.stringify({type:'error',...f})+'\n\n'));} catch { /* Client disconnected. */ }
             }
           } finally {
+            if(cache) await Promise.resolve(cache.release()).catch(()=>{});
             clearTimeout(timer);req.signal.removeEventListener('abort',clientAbort);
             try {log({event:'fast_chat',outcome,errorStatus,...metrics()});} catch { /* Metrics cannot break chat. */ }
             if(!closed) {closed=true;try {controller.close();} catch {/* Already cancelled. */}}
