@@ -1,3 +1,4 @@
+import { guardedCall } from './aiGuard';
 
 import { supabase } from './supabase';
 import { isRagPreviewEnabled, legacyMemoryPrompt, parseRagReply, scopedMemory, previousEvidence } from './ragChat';
@@ -23,23 +24,15 @@ export async function askGemini(
     throw new Error('Please log in before using AI features.');
   }
 
-  const { data, error } = await supabase.functions.invoke('gemini-ai', {
-    ...(signal ? { signal } : {}),
-    body: {
-      prompt,
-      documentId: documentId || null,
-    },
-  });
-
-  if (error) {
-    console.error('Gemini function error:', error);
-    throw new Error(
-      data?.error || error.message || 'Unable to connect to Gemini.'
-    );
-  }
-
-  if (!data?.answer) {
-    throw new Error(data?.error || 'Gemini returned no answer.');
+  const client = supabase;
+  const body = { prompt, documentId: documentId || null };
+  const { data, error } = await guardedCall(session.user.id, body, signal,
+    requestSignal => client.functions.invoke('gemini-ai', {signal: requestSignal, body}));
+  if (error || typeof data?.answer !== 'string' || !data.answer.trim()) {
+    const status = error?.context?.status;
+    if (status === 429) throw new Error('AI usage limit reached. Please try again later.');
+    if (status === 401) throw new Error('Please sign in again.');
+    throw new Error('Unable to complete the AI request. Please try again.');
   }
 
   return data.answer;
@@ -95,15 +88,16 @@ export async function askStudyChat(question: string, documentId: string | null, 
       clearTimeout(timer);updates.signal?.removeEventListener('abort',cancel);
     }
   }
-  if (!ragPreviewEnabled || !documentId) return legacy();
+  if (!ragPreviewEnabled || !documentId) return legacy(undefined,updates.signal);
   if (!supabase) throw new Error('Supabase is not configured.');
   const { data: { session }, error: sessionError } = await supabase.auth.getSession();
   if (sessionError || !session) throw new Error('Please log in before using AI features.');
   const { data, error } = await supabase.functions.invoke('rag-chat', {
+    signal: updates.signal ? AbortSignal.any([updates.signal, AbortSignal.timeout(75000)]) : AbortSignal.timeout(75000),
     body: { question, documentId, history, previousEvidence: previousEvidence(messages, documentId) },
   });
   // Do not silently send the full PDF after authorization, quota or provider errors.
   if (error) throw new Error('RAG chat could not complete this request. Check your staging connection and try again.');
   const reply = parseRagReply(data, documentId);
-  return reply === 'fallback_required' ? legacy('not_indexed') : reply;
+  return reply === 'fallback_required' ? legacy('not_indexed',updates.signal) : reply;
 }
