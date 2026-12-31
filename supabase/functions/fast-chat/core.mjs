@@ -1,3 +1,4 @@
+import { admission, protectGemini } from '../_shared/reliability.mjs';
 import { requestCache, retryGemini } from './cache.mjs';
 import { createHandler as createRagHandler, RequestError, sanitizeMemory, parseRequest, readBody } from '../rag-chat/core.mjs';
 import { createDependencies, stagingEnabled } from '../rag-chat/http.mjs';
@@ -64,6 +65,8 @@ export async function streamGeneral({question,history}, key, fetcher, signal, on
 }
 
 export function createFastHandler(config, {fetcher=fetch, dependencyFactory=createDependencies, log=entry=>console.info(JSON.stringify(entry)), now=()=>performance.now(), timeoutMs=65000}={}) {
+  const guarded=protectGemini(fetcher);
+  const reserve=admission();
   return async req => {
     if(req.method==='OPTIONS') return new Response(null,{status:204,headers:CORS});
     if(req.method!=='POST') return json({error:'Only POST is supported.'},405);
@@ -96,7 +99,7 @@ export function createFastHandler(config, {fetcher=fetch, dependencyFactory=crea
     const cacheStats={retries:0};
     const boundedFetch=(url,init={})=>{
       const options={...init,signal:init.signal?AbortSignal.any([signal,init.signal]):signal};
-      return config.store ? retryGemini(fetcher,url,options,cacheStats) : fetcher(url,options);
+      return retryGemini(guarded,url,options,cacheStats);
     };
     let firstTextMs=null, closed=false;
     const stream=new ReadableStream({
@@ -112,13 +115,18 @@ export function createFastHandler(config, {fetcher=fetch, dependencyFactory=crea
         const metrics=()=>({mode,totalMs:Math.round(now()-started),firstTextMs,stagesMs:{...timings},...(config.store?{cache:{...cacheStats,backend:config.store.backend??'memory'}}:{})});
         const run=async()=>{
           let outcome='error';
-          let errorStatus, cache;
+          let errorStatus, cache, slot;
           try {
             const deps=dependencyFactory(config,boundedFetch);
             send('progress',{stage:'authenticating'});
             const authenticate=async token=>{
               const session=await deps.authenticate(token);
-              if(session && config.store) cache=await time('limit',()=>requestCache(config.store,session.id,input,MODEL,cacheStats,signal));
+              if(session?.id && !config.store) {
+                slot=await reserve(session.id,input);
+                if(slot.status) throw new RequestError(slot.status,slot.status===409?'This question is already running.':'Chat is busy. Please try again later.');
+              }
+              if(!session?.id) return null;
+              if(config.store) cache=await time('limit',()=>requestCache(config.store,session.id,input,MODEL,cacheStats,signal));
               return session;
             };
             let reply;
@@ -147,7 +155,7 @@ export function createFastHandler(config, {fetcher=fetch, dependencyFactory=crea
                 generate:wrap('generation','validating_answer',body=>cache?cache.generate(body,deps.generate):deps.generate(body))};
               if(deps.keywordSearch) ragDeps.keywordSearch=wrap('keyword',null,deps.keywordSearch);
               if(deps.getCitationChunks) ragDeps.getCitationChunks=wrap('citation_lookup','retrieving',deps.getCitationChunks);
-              const response=await createRagHandler(ragDeps)(new Request(req.url,{method:'POST',headers:{Authorization:token},body:JSON.stringify(input),signal}));
+              const response=await createRagHandler(ragDeps,{alreadyLimited:true})(new Request(req.url,{method:'POST',headers:{Authorization:token},body:JSON.stringify(input),signal}));
               const body=await response.json();
               if(!response.ok) throw new RequestError(response.status,body.error);
               reply=body;
@@ -170,6 +178,7 @@ export function createFastHandler(config, {fetcher=fetch, dependencyFactory=crea
               try {controller.enqueue(new TextEncoder().encode('data: '+JSON.stringify({type:'error',...f})+'\n\n'));} catch { /* Client disconnected. */ }
             }
           } finally {
+            slot?.release?.();
             if(cache) await Promise.resolve(cache.release()).catch(()=>{});
             clearTimeout(timer);req.signal.removeEventListener('abort',clientAbort);
             try {log({event:'fast_chat',outcome,errorStatus,...metrics()});} catch { /* Metrics cannot break chat. */ }

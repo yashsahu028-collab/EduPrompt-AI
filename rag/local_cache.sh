@@ -10,6 +10,14 @@ if ! grep -qx 'VITE_SUPABASE_URL=http://127.0.0.1:54321' .env.local ||
   echo 'Use the verified local preview worktree.' >&2
   exit 1
 fi
+# VS Code on macOS may start with a different PATH than Terminal.
+if [[ "$(uname -s)" == Darwin ]] && ! command -v docker >/dev/null && [[ -x /Applications/Docker.app/Contents/Resources/bin/docker ]]; then
+  export PATH="/Applications/Docker.app/Contents/Resources/bin:$PATH"
+fi
+if ! docker info >/dev/null 2>&1; then
+  echo 'Docker is unavailable. Start Docker Desktop and wait for the engine to be ready.' >&2
+  exit 1
+fi
 status="$(supabase status -o env)"
 if ! printf '%s\n' "$status" | grep -Eq '^API_URL="?http://(127\.0\.0\.1|localhost):54321"?$'; then
   echo 'Local Supabase API not confirmed. Start Docker and local Supabase.' >&2

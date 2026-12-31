@@ -1,3 +1,4 @@
+import { admission } from '../_shared/reliability.mjs';
 // Dependency-free core, shared by the Edge Function and local operator tests.
 export const EMBEDDING_MODEL = 'gemini-embedding-2';
 export const DIMENSIONS = 768;
@@ -295,10 +296,12 @@ export async function readBody(req) {
 }
 
 /** Creates a request handler with injected dependencies for reproducible tests. */
-export function createHandler(deps) {
+export function createHandler(deps, {alreadyLimited=false}={}) {
+  const reserve=alreadyLimited ? null : admission();
   return async req => {
     if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers });
     if (req.method !== 'POST') return json({ error: 'Only POST is supported.' }, 405);
+    let slot;
     try {
       if (!deps.enabled) throw new RequestError(503, 'RAG chat is not enabled in this environment.');
       const token = req.headers.get('Authorization');
@@ -307,6 +310,11 @@ export function createHandler(deps) {
       const started = performance.now();
       const session = await deps.authenticate(token);
       if (!session) throw new RequestError(401, 'Your session is invalid. Please sign in again.');
+      if (!session.id) throw new RequestError(401,'Please sign in first.');
+      if (reserve) {
+        slot=await reserve(session.id,input);
+        if(slot.status) throw new RequestError(slot.status,slot.status===409?'This question is already running.':'Chat is busy. Please try again later.');
+      }
       const doc = await deps.getDocument(token, input.documentId);
       if (!doc || doc.id !== input.documentId) throw new RequestError(404, 'Document not found or not accessible.');
       if (doc.mimeType !== 'application/pdf') throw new RequestError(400, 'Only PDF documents are supported.');
@@ -354,6 +362,6 @@ export function createHandler(deps) {
       // Never return upstream bodies, user text, credentials or vectors in error messages.
       if (err instanceof RequestError) return json({ error: err.message }, err.status);
       return json({ error: 'RAG chat is temporarily unavailable. Please try again.' }, 502);
-    }
+    } finally { slot?.release?.(); }
   };
 }
