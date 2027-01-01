@@ -1,3 +1,4 @@
+import StudyJobs,{jobsEnabled} from '../components/StudyJobs';
 import {useEffect,useRef,useState} from 'react';
 import {BookOpen,Clock,ExternalLink,Layers,ListChecks,Pause,Play,RotateCcw} from 'lucide-react';
 import {Button,Field,Notice} from '../components/ui';
@@ -88,6 +89,10 @@ export default function VideoLecture({hidden,disabled:externalDisabled,onRunning
         {planned!==null&&<span className="video-hint">{planned} chapter{planned===1?'':'s'} · approximately {planned} initial AI requests; temporary retries may use more.</span>}</div>
       <p className="video-hint">Processing is sequential with an 11-second gap after each request. Keep this page open. Pausing stops new requests, not an active Gemini request.</p>
     </form>
+    {import.meta.env.DEV && jobsEnabled && !hidden && <StudyJobs kind="lecture" input={{url,start,end,segment}} count={planned} disabled={disabled||running} onOpen={next=>{
+      if(rows.length&&!window.confirm("Replace this batch and unsaved quiz choices with the queued results?"))return;
+      setRows(next);setChoices({});setNotice("Opened processed chapters from the local queue.");setError("");
+    }}/>}
     {error&&<div role="alert"><Notice>{error}</Notice></div>}
     {rows.length>0&&<>
       <div className="lecture-progress">

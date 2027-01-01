@@ -1,3 +1,4 @@
+import StudyJobs,{jobsEnabled} from '../components/StudyJobs';
 import { documentPages } from '../lib/documentPages';
 import { Skeleton } from '../components/Skeleton';
 
@@ -271,6 +272,7 @@ export default function Documents() {
         description="All your learning materials, organized in one place."
       />
 
+      {import.meta.env.DEV && jobsEnabled && <Card><StudyJobs kind="pdf" docs={docs}/></Card>}
       <div className="documents-layout">
         <Card>
           <div className="card-heading">
