@@ -1,3 +1,4 @@
+import StudyAnswer from '../components/StudyAnswer';
 import {useCallback,useEffect,useState} from 'react';
 import {supabase} from '../lib/supabase';
 import type {LectureRow} from '../lib/videoLecture';
@@ -82,6 +83,6 @@ export default function StudyJobs(props:Props){
       {['paused','interrupted','failed'].includes(j.state)&&<Button type="button" variant="secondary" disabled={locked} onClick={()=>act('resume',j.id)}>Resume</Button>}
       <Button type="button" variant="ghost" disabled={locked||j.state==='running'} onClick={()=>act('remove',j.id)}>Remove</Button>
     </div>)}
-    {answer&&<article style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{answer}</article>}
+    {answer&&<article><StudyAnswer content={answer}/></article>}
   </section>;
 }
