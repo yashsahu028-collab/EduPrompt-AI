@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useState, type ReactNode } from 'react';
+import StudyAnswer from '../components/StudyAnswer';
+import { useEffect, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
   BookOpen,
@@ -27,110 +28,6 @@ type SavedRecord = {
   score?: number | null;
   created_at: string;
 };
-
-function renderInline(text: string): ReactNode[] {
-  const parts = text.split(/(\*\*.*?\*\*|\*[^*]+\*|`[^`]+`)/g);
-  return parts.map((part, index) => {
-    if (part.startsWith('**') && part.endsWith('**')) {
-      return <strong key={index}>{part.slice(2, -2)}</strong>;
-    }
-    if (part.startsWith('*') && part.endsWith('*')) {
-      return <em key={index}>{part.slice(1, -1)}</em>;
-    }
-    if (part.startsWith('`') && part.endsWith('`')) {
-      return <code key={index}>{part.slice(1, -1)}</code>;
-    }
-    return <Fragment key={index}>{part}</Fragment>;
-  });
-}
-
-function MarkdownContent({ content }: { content: string }) {
-  const lines = content.replace(/\r\n/g, '\n').split('\n');
-  const blocks: ReactNode[] = [];
-  let index = 0;
-
-  while (index < lines.length) {
-    const line = lines[index].trim();
-    if (!line) {
-      index += 1;
-      continue;
-    }
-
-    if (/^(-{3,}|\*{3,}|_{3,})$/.test(line)) {
-      blocks.push(<hr key={`hr-${index}`} />);
-      index += 1;
-      continue;
-    }
-
-    const heading = line.match(/^(#{1,6})\s+(.+)$/);
-    if (heading) {
-      const level = heading[1].length;
-      const style = { margin: '18px 0 8px', lineHeight: 1.35 };
-      if (level === 1) blocks.push(<h1 key={`h-${index}`} style={style}>{renderInline(heading[2])}</h1>);
-      else if (level === 2) blocks.push(<h2 key={`h-${index}`} style={style}>{renderInline(heading[2])}</h2>);
-      else blocks.push(<h3 key={`h-${index}`} style={style}>{renderInline(heading[2])}</h3>);
-      index += 1;
-      continue;
-    }
-
-    if (/^>\s?/.test(line)) {
-      const quoteLines: string[] = [];
-      while (index < lines.length && /^>\s?/.test(lines[index].trim())) {
-        quoteLines.push(lines[index].trim().replace(/^>\s?/, ''));
-        index += 1;
-      }
-      blocks.push(
-        <blockquote key={`quote-${index}`} style={{ margin: '12px 0', paddingLeft: 14, borderLeft: '3px solid var(--accent-border)' }}>
-          {quoteLines.map((item, i) => <p key={i}>{renderInline(item)}</p>)}
-        </blockquote>,
-      );
-      continue;
-    }
-
-    if (/^[-*•]\s+/.test(line)) {
-      const items: string[] = [];
-      while (index < lines.length && /^[-*•]\s+/.test(lines[index].trim())) {
-        items.push(lines[index].trim().replace(/^[-*•]\s+/, ''));
-        index += 1;
-      }
-      blocks.push(
-        <ul key={`ul-${index}`} style={{ paddingLeft: 24, margin: '8px 0 14px' }}>
-          {items.map((item, i) => <li key={i} style={{ marginBottom: 6 }}>{renderInline(item)}</li>)}
-        </ul>,
-      );
-      continue;
-    }
-
-    if (/^\d+[.)]\s+/.test(line)) {
-      const items: string[] = [];
-      while (index < lines.length && /^\d+[.)]\s+/.test(lines[index].trim())) {
-        items.push(lines[index].trim().replace(/^\d+[.)]\s+/, ''));
-        index += 1;
-      }
-      blocks.push(
-        <ol key={`ol-${index}`} style={{ paddingLeft: 24, margin: '8px 0 14px' }}>
-          {items.map((item, i) => <li key={i} style={{ marginBottom: 6 }}>{renderInline(item)}</li>)}
-        </ol>,
-      );
-      continue;
-    }
-
-    const paragraphLines = [line];
-    index += 1;
-    while (
-      index < lines.length &&
-      lines[index].trim() &&
-      !/^(#{1,6}\s+|[-*•]\s+|\d+[.)]\s+|>\s?)/.test(lines[index].trim()) &&
-      !/^(-{3,}|\*{3,}|_{3,})$/.test(lines[index].trim())
-    ) {
-      paragraphLines.push(lines[index].trim());
-      index += 1;
-    }
-    blocks.push(<p key={`p-${index}`} style={{ margin: '8px 0 14px' }}>{renderInline(paragraphLines.join(' '))}</p>);
-  }
-
-  return <div className="summary-markdown">{blocks}</div>;
-}
 
 function useTool() {
   const { docs } = useDocuments();
@@ -352,7 +249,7 @@ Generate the summary now.`;
           {t.loading ? (
             <div className="output-placeholder"><Sparkles size={28} /><b>Gemini is reading your PDF...</b><span>Please wait while your summary is generated.</span></div>
           ) : summary ? (
-            <div className="summary-content" style={{ lineHeight: 1.8, padding: 16, overflowWrap: 'anywhere' }}><MarkdownContent content={summary} /></div>
+            <div className="summary-content" style={{ lineHeight: 1.8, padding: 16, overflowWrap: 'anywhere' }}><StudyAnswer content={summary} /></div>
           ) : (
             <div className="output-placeholder"><div className="output-empty-icon"><FileText size={25} /></div><b>Your summary starts here</b><span>Select a document and summary format, then generate your overview.</span></div>
           )}
@@ -804,7 +701,7 @@ Generate the study notes now.`;
           {t.loading ? (
             <div className="output-placeholder"><Sparkles size={28} /><b>Gemini is preparing your study notes...</b><span>Reading your selected PDF and organizing the important information.</span></div>
           ) : notes ? (
-            <div className="summary-content" style={{ lineHeight: 1.8, padding: 16, overflowWrap: 'anywhere' }}><MarkdownContent content={notes} /></div>
+            <div className="summary-content" style={{ lineHeight: 1.8, padding: 16, overflowWrap: 'anywhere' }}><StudyAnswer content={notes} /></div>
           ) : (
             <div className="output-placeholder"><div className="output-empty-icon"><BookOpen size={25} /></div><b>Your study notes will appear here</b><span>Select a PDF and note style, then generate your revision notes.</span></div>
           )}

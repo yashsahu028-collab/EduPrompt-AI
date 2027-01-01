@@ -1,3 +1,4 @@
+import StudyAnswer from '../components/StudyAnswer';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import {
@@ -401,7 +402,7 @@ export default function Chat() {
                     {message.role === 'assistant' && ragPreviewEnabled && message.fallback === 'not_indexed' && (
                       <div className="rag-mode-label rag-mode-fallback">Full PDF mode · Index not ready</div>
                     )}
-                    <div className="rag-message-text">{message.content}</div>
+                    <div className="rag-message-text">{message.role === 'assistant' ? <StudyAnswer content={message.content}/> : message.content}</div>
                     {message.role === 'assistant' && !!message.citations?.length && (
                       <details className="rag-sources">
                         <summary><FileText size={15} /> {message.citations.length} PDF source{message.citations.length === 1 ? '' : 's'}</summary>
